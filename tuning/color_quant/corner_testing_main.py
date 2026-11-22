@@ -50,7 +50,15 @@ logger.info(selected_colors)
 
 corner_detection = RobotCornerDetection(selected_colors, False, False)
 
-def test_detect_corners(threshold, L_weight, RG_weight, BY_weight, area_threshold, DISPLAY_IMAGES=DISPLAY_IMAGES, NO_ORIENTATION_SCORE=NO_ORIENTATION_SCORE):
+def test_detect_corners(
+    threshold: int,
+    L_weight: float,
+    RG_weight: float,
+    BY_weight: float,
+    area_threshold: int,
+    DISPLAY_IMAGES: bool = DISPLAY_IMAGES,
+    NO_ORIENTATION_SCORE: int = NO_ORIENTATION_SCORE,
+) -> float:
 
     #Format quantization settings
     quant_settings={
