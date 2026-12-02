@@ -49,7 +49,7 @@ MODE = "video"
 # Core behavior
 
 SEGMENT = True  # Set to True to use segmentation model instead of detection model
-WARP_AND_COLOR_PICKING = True
+WARP_AND_COLOR_PICKING = False
 DISPLAY_SCALE = 0.5  # 1.0 for full-size display, 0.5 for easier 1080p selection
 CAN_RECOVER = True
 BLACKOUT = True and not SEGMENT # Segmentation models "blackout" by default, so always keep false with segmentation.
@@ -464,7 +464,14 @@ def main():
                             turn = move_dictionary["turn"]
                             motor_group.move(speed*is_flipped, turn * -1)
                             if WEAPON_ON:
-                                weapon_speed_val = 0.75 if weapon_high_speed else 0.15
+                                
+                                if hit_incoming:
+                                    weapon_speed_val = 0.75
+                                else:
+                                    weapon_speed_val = 0.25
+
+                                if not weapon_high_speed:
+                                    weapon_speed_val = 0.15
                                 weapon_motor_group.move(weapon_speed_val if weapon_on_this_frame else 0)
 
                     # Prepare Main Display Image

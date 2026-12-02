@@ -302,10 +302,12 @@ class Ram:
             (rad_score < thresholds["rad"])
             and (heading_score < thresholds["head"])
             and (hit_loss_score < thresholds["loss"])
-            and not self.is_recovering
-            and not self.is_backing
-            and self.is_responsive
+            and not self.is_recovering # Probably not important
+            and not self.is_backing # Probably not important
+            and self.is_responsive # Importat (checks if we have 0 movement meaning we're off screen)
         )
+        logger.debug("RESPONSESIVE::::::: " + str(self.is_responsive))
+
 
         # Wholistic
         # self.huey_smooth_hit_pred = np.all(self.huey_prev_hit_preds)
@@ -342,13 +344,15 @@ class Ram:
 
         counter_pos = 0
         x_curr, y_curr = self.huey_position
-        x_prev, y_prev = self.huey_previous_positions[-1]
+        x_prev, y_prev = self.huey_previous_positions[-2]
 
-        self.is_responsive = math.sqrt((x_curr - x_prev) ** 2 + (y_curr - y_prev) ** 2) < Ram.TOLERANCE
+        self.is_responsive = not (x_curr == x_prev and y_curr == y_prev)
 
         for prev_pos in self.huey_previous_positions:
             if math.sqrt((x_curr - prev_pos[0]) ** 2 + (y_curr - prev_pos[1]) ** 2) < Ram.TOLERANCE:
                 counter_pos += 1
+
+        
 
         # for prev_orientation in self.huey_previous_orientations:
         #     # TODO: optional to consider orientation
