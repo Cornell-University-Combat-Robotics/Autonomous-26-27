@@ -11,13 +11,15 @@ logger = logging.getLogger(__name__)
 class Motor:
     """The Motor Module can be used to control a motor via the flysky channel it is set up to.
 
-    Args:
-    speed : float
-        numerical value from -1 to 1 representing the throttle
-    channel : int
-        the channel the motor is connected to
-    ser : OurSerial
-        a OurSerial object that establishes the laptop's connection to the Arduino
+    Attributes:
+        max_speed (float): Maximum allowed motor speed. Defaults to 1.
+        min_speed (float): Minimum allowed motor speed. Defaults to -1.
+        zero_speed (float): Speed used when stopping the motor.
+        speed (float): Current speed of the primary motor channel.
+        speed2 (float | None): Current speed of the secondary motor channel.
+        channel (int): Primary FlySky channel assigned to the motor.
+        channel2 (int | None): Optional secondary FlySky channel.
+        ser (OurSerial): Serial connection used to send motor commands.
 
 
     Methods:
@@ -50,15 +52,12 @@ class Motor:
         Motor speed values are expected to be between -1 and 1. Values
         outside this range are clamped when calling the move() method.
 
-        Attributes:
-            max_speed (float): Maximum allowed motor speed. Defaults to 1.
-            min_speed (float): Minimum allowed motor speed. Defaults to -1.
-            zero_speed (float): Speed used when stopping the motor.
-            speed (float): Current speed of the primary motor channel.
-            speed2 (float | None): Current speed of the secondary motor channel.
-            channel (int): Primary FlySky channel assigned to the motor.
-            channel2 (int | None): Optional secondary FlySky channel.
+        Args:
             ser (OurSerial): Serial connection used to send motor commands.
+            channel (int): Primary FlySky channel assigned to the motor.
+            speed (float): Current speed of the primary motor channel.
+            channel2 (int | None): Optional secondary FlySky channel.
+            speed2 (float | None): Current speed of the secondary motor channel.
         """
         self.zero_speed = speed
         self.speed = speed

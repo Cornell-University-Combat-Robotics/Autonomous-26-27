@@ -103,8 +103,7 @@ class OurSerial:
             """
             while selection != "0" and selection not in port_dic:
                 logger.info(
-                    "Selection invalid. Choose one of the following or 0 to refresh options:",
-                    list(port_dic.keys()),
+                    f"Selection invalid. Choose one of the following or 0 to refresh options: {list(port_dic.keys())}"
                 )
                 selection = input("Enter your selection here: ")
             return selection
