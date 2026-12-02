@@ -6,11 +6,12 @@ That keeps every service testable alone: construct its input dataclass,
 call its one hot-path method, check the output.
 """
 
+from logging import configure_logging, parse_args
+
 from loguru import logger
 
 from algorithm import Algorithm
 from camera import Camera
-from logging import configure_logging, parse_args
 from object_detection import ObjectDetector
 
 NUM_FRAMES = 3  # mock "match length"; real loop runs until stopped

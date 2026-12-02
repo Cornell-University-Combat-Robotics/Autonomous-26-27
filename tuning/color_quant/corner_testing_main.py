@@ -1,26 +1,27 @@
+"""Scores color quantization settings by running corner detection on hand-labeled Huey images.
 
+For each labeled image in the dataset folder, quantizes it with the given settings, runs corner
+detection, and compares the orientation with the label from angle_data_label.py. Lower scores
+are better. optimization.py calls test_detect_corners() to search for the best settings.
+"""
+
+import logging
+import math
 import os
 import sys
+from pathlib import Path
+
 import cv2
-import time
-import math
 import pandas as pd
-import logging
-import logging_config.logging_config 
+
+# Repo root (two folders up from tuning/color_quant/), so the root modules below import.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+
+from corner_detection.corner_detection import RobotCornerDetection
+from corner_testing_helpers import angle_difference, draw_manual_arrow, draw_orientation_arrow
+from main_helpers import initialize_quantization, make_new_colors, quantize
 
 logger = logging.getLogger(__name__)
-
-current_dir = os.path.dirname(os.path.abspath(__file__))
-parent_dir = os.path.dirname(current_dir)
-sys.path.append(parent_dir)
-
-from corner_testing_helpers import draw_orientation_arrow, get_darkness_score, angle_difference, draw_manual_arrow
-from corner_detection.corner_detection import RobotCornerDetection
-from main_helpers import (
-    make_new_colors,
-    initialize_quantization,
-    quantize
-)
 
 #Settings
 DISPLAY_IMAGES = True           # Displays each image in window
@@ -29,7 +30,7 @@ DATA_SET_NAME = "prince_full"   # Name of your dataset folder in "testing_data"
 COLOR_SELECT_IMG = "900.png"    # This should be the name of your image you want to do color selection on
 
 # Folder paths
-ALL_TRAINING_DATA_PATH = "testing_data/" 
+ALL_TRAINING_DATA_PATH = "testing_data/"
 FOLDER_PATH = os.path.join(ALL_TRAINING_DATA_PATH, DATA_SET_NAME)
 FIRST_HUEY_PATH = os.path.join(FOLDER_PATH, COLOR_SELECT_IMG)
 
@@ -38,7 +39,7 @@ TESTING_DIR = os.getcwd()
 
 #Set up angle lookup
 df = pd.read_csv(LABELED_DATA_PATH)
-angle_lookup = dict(zip(df["filename"], df["angle"]))
+angle_lookup = dict(zip(df["filename"], df["angle"], strict=False))
 
 # Valid image file extensions
 IMAGE_EXTENSIONS = (".png")
@@ -50,13 +51,39 @@ logger.info(selected_colors)
 
 corner_detection = RobotCornerDetection(selected_colors, False, False)
 
-def test_detect_corners(threshold, L_weight, RG_weight, BY_weight, area_threshold, DISPLAY_IMAGES=DISPLAY_IMAGES, NO_ORIENTATION_SCORE=NO_ORIENTATION_SCORE):
+def test_detect_corners(
+    threshold: float,
+    l_weight: float,
+    rg_weight: float,
+    by_weight: float,
+    area_threshold: int,
+    display_images: bool = DISPLAY_IMAGES,
+    no_orientation_score: float = NO_ORIENTATION_SCORE,
+) -> float:
+    """Quantizes and runs corner detection on every labeled image, and scores the orientations.
 
+    Each image adds the squared angle difference to the score, or ``no_orientation_score``
+    squared if no orientation was found.
+
+    Args:
+        threshold: Lab distance threshold for quantization.
+        l_weight: Quantization weight for the L (lightness) channel.
+        rg_weight: Quantization weight for the a (red-green) channel.
+        by_weight: Quantization weight for the b (blue-yellow) channel.
+        area_threshold: Minimum pixel area for a corner blob.
+        display_images: Whether to show each image with its arrows and wait for a key. Press
+            'n' to stop early and return the score so far.
+        no_orientation_score: Angle difference in degrees counted for an image with no
+            orientation.
+
+    Returns:
+        float: Average score per image. Lower is better.
+    """
     #Format quantization settings
     quant_settings={
         "threshold": threshold,
         "area_theshold": area_threshold,
-        "quantization_weights": [L_weight, RG_weight, BY_weight]
+        "quantization_weights": [l_weight, rg_weight, by_weight]
     }
 
     total_frames = 0
@@ -69,26 +96,26 @@ def test_detect_corners(threshold, L_weight, RG_weight, BY_weight, area_threshol
     initialize_quantization()
 
     #Loop through all images in dataset folder
-    for filename in os.listdir(FOLDER_PATH): 
+    for filename in os.listdir(FOLDER_PATH):
         if filename.lower().endswith(IMAGE_EXTENSIONS):
             image_path = os.path.join(FOLDER_PATH, filename)
-            
+
             #Skip un-labeld images
             true_angle = angle_lookup.get(filename)
             if not true_angle:
                 continue
 
-            if DISPLAY_IMAGES:
+            if display_images:
                 logger.info(f"Processing: {image_path}")
-            
+
             image = cv2.imread(image_path)
 
             if image is None:
                 logger.warning(f"Failed to load: {image_path}")
                 continue
-            
+
             height, width = image.shape[:2]
-            
+
             bbox = (0, 0, width, height) # Fake bounding box for corner detection (the whole image)
             formated_image = {
                 "bots": [
@@ -98,40 +125,40 @@ def test_detect_corners(threshold, L_weight, RG_weight, BY_weight, area_threshol
                     }
                 ]
             }
-            
+
             quantized_bots = quantize(formated_image, selected_colors, show=False, is_flipped=1, settings=quant_settings) #Quantize with custom settings
             quantized_img = quantized_bots['bots'][0]['img']
 
             corner_detection.set_bots(quantized_bots)
             detected_bots_with_data = corner_detection.corner_detection_main(area_threshold)
-            
+
             bbox = detected_bots_with_data[0]['huey']['bbox']
             x, y, w, h = bbox
             cx = int(x + w / 2)
             cy = int(y + h / 2)
-            
+
             total_frames += 1
 
             # Differs from main
             # Adds to score variable
-            if detected_bots_with_data[0]['huey']['orientation'] != None:
+            if detected_bots_with_data[0]['huey']['orientation'] is not None:
                 frames_with_orientation += 1
                 current_angle_difference = angle_difference(true_angle, detected_bots_with_data[0]['huey']['orientation']) #Use squared difference ?
                 total_theta += current_angle_difference
                 total_score += math.pow(current_angle_difference, 2) # Score increases by angle difference
             else:
-                total_score += math.pow(NO_ORIENTATION_SCORE, 2) # Score increases by arbitrary value
+                total_score += math.pow(no_orientation_score, 2) # Score increases by arbitrary value
 
-            if DISPLAY_IMAGES:
+            if display_images:
                 logger.info(f"Correct Angle: {angle_lookup.get(filename)}")
                 logger.info(f"Calculated Angle: {detected_bots_with_data[0]['huey']['orientation']}")
                 draw_manual_arrow(quantized_img, cx, cy, true_angle)
-                if detected_bots_with_data[0]['huey']['orientation'] != None:
+                if detected_bots_with_data[0]['huey']['orientation'] is not None:
                     draw_orientation_arrow(quantized_img, detected_bots_with_data)
 
                     if true_angle:
                         logger.info(f"Angle difference: {current_angle_difference}")
-                
+
                 cv2.imshow("Image Viewer", quantized_img)
                 logger.info(f"Showing: {filename} (quantized)")
 
@@ -144,7 +171,7 @@ def test_detect_corners(threshold, L_weight, RG_weight, BY_weight, area_threshol
                     logger.info(f"Score: {total_score/total_frames}")
                     logger.info("--------------------------------")
                     return (total_score/total_frames)
-    if DISPLAY_IMAGES:
+    if display_images:
         cv2.destroyAllWindows()
 
     return (total_score/total_frames) # Return average score

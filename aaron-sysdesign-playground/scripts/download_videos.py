@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Download testing videos from the team's Box folder into videos/.
 
 See box_sync.py for how the Box folder is located.

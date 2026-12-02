@@ -4,13 +4,14 @@ Records how long each stage takes every iteration, then saves the results as a s
 graphs.
 """
 
+import logging
 import os
 import time
-import pandas as pd
-import matplotlib.pyplot as plt
+from collections.abc import Iterator
 from contextlib import contextmanager
-import logging
-import logging_config.logging_config 
+
+import matplotlib.pyplot as plt
+import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +26,7 @@ class RuntimeSheet:
         use (bool) : Whether to record anything. When False every method is a no-op
     """
 
-    def __init__(self, use):
+    def __init__(self, use: bool) -> None:
         """Sets up an empty sheet and starts the first row.
 
         Args:
@@ -36,7 +37,7 @@ class RuntimeSheet:
         self.row = {"Start Time": time.perf_counter()}
         self.use = use
 
-    def log(self, name, value):
+    def log(self, name: str, value: float) -> None:
         """Adds a value to the current row.
 
         Args:
@@ -47,7 +48,7 @@ class RuntimeSheet:
             self.row[name] = value
 
     @contextmanager
-    def log_timing(self, name):
+    def log_timing(self, name: str) -> Iterator[None]:
         """Context manager for timing code blocks.
 
         Logs the elapsed time to the current row under name when the block exits.
@@ -72,19 +73,19 @@ class RuntimeSheet:
         else:
             yield
 
-    def start_iter(self):
+    def start_iter(self) -> None:
         """Starts a new row for the next iteration."""
         if self.use:
             self.row = {"Start Time": time.perf_counter()}
 
-    def dump(self):
+    def dump(self) -> None:
         """Stamps the end and total time on the current row and adds it to the sheet."""
         if self.use:
             self.row["End Time"] = time.perf_counter()
             self.row["Total"] = self.row["End Time"] - self.row["Start Time"]
             self.sheet.append(self.row)
 
-    def get_row(self, index):
+    def get_row(self, index: int) -> dict | None:
         """Returns a finished row from the sheet.
 
         Args:
@@ -97,11 +98,11 @@ class RuntimeSheet:
             return self.sheet[index]
         return None
 
-    def save(self, output_name):
+    def save(self, output_name: str) -> None:
         """Saves the sheet to runtimesheet/output as an .xlsx plus graphs.
 
         Times are converted to milliseconds and an Other column is added for time not covered by a
-        named stage. Always makes a line graph (.png). If MAKE_COMPLEX_PLOTS is on, also makes an
+        named stage. Always makes a line graph (.png). If make_complex_plots is on, also makes an
         .svg, a stacked area graph, and interactive Plotly HTML graphs if Plotly is installed.
         Logs an error instead of raising if a column is missing.
 
@@ -154,11 +155,11 @@ class RuntimeSheet:
                 plt.legend()
                 plt.savefig(output_name + ".png")
                 # Vector format for infinite zoom
-                
+
                 # Set to False for comp, don't want to spend a lot of time on these if we need to restart fast.
-                MAKE_COMPLEX_PLOTS = True
-                
-                if MAKE_COMPLEX_PLOTS:
+                make_complex_plots = True
+
+                if make_complex_plots:
                     plt.savefig(output_name + ".svg")
                     plt.close()
 
@@ -210,7 +211,7 @@ class RuntimeSheet:
                     except ImportError:
                         logger.warning(
                             "\n[Note] Plotly not found. For interactive HTML graphs, run: pip install plotly")
-                        
+
                 else:
                     plt.close()
         except KeyError:

@@ -6,12 +6,11 @@ as a PNG. Run directly to process the video named in the ``__main__`` block; out
 ``data/warped_vid_frames/<video name>/``.
 """
 
-import cv2
-import os
-import numpy as np
-from warp_main import get_homography_mat
 import logging
-import logging_config.logging_config
+import os
+
+import cv2
+from warp_main import get_homography_mat
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +63,7 @@ def process_video(
     homography_mat = get_homography_mat(frame, display_scale=1.0)
 
     fps = int(cap.get(cv2.CAP_PROP_FPS))
-    if target_fps > 0 and target_fps < fps:
-        coeff = fps // target_fps
-    else:
-        coeff = 1
+    coeff = fps // target_fps if target_fps > 0 and target_fps < fps else 1
 
     frame_counter = 0
 

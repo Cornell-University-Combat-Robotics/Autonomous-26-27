@@ -1,3 +1,5 @@
+"""Prints every raw line the ESP32 sends over serial on COM3, for checking the connection."""
+
 import serial
 
 ser = serial.Serial("COM3", 115200, timeout=1)  # use /dev/ttyUSB0 on Linux

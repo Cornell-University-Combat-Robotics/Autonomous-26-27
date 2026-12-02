@@ -4,14 +4,14 @@ Run this file to log the index of each camera OpenCV can open. Use those indices
 camera to read from.
 """
 
-import cv2
 import logging
-import logging_config.logging_config
+
+import cv2
 
 logger = logging.getLogger(__name__)
 
 
-def get_available_cameras():
+def get_available_cameras() -> list[int]:
     """Returns the index of every camera that can be opened.
 
     Tries camera indices 0 through 4 with OpenCV and keeps the ones that open. Each camera is

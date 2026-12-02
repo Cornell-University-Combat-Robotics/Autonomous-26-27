@@ -1,28 +1,41 @@
-import platform
+"""CI copy of main_helpers.py, used by test.py for headless GitHub Actions runs.
+
+Differs from main_helpers.py so it can run without a display: key_frame() takes the first frame
+instead of waiting for a key press, first_run() doesn't open windows, and messages are printed
+instead of logged. Copy changes from main_helpers.py over by hand.
+"""
+
+import logging
+import math
+
 import cv2
 import numpy as np
-import math
-import time
-import torch
 import openvino as ov
-
+import torch
 from algorithm.ram import Ram
+from color_quant.quantization import quantize_robot_colors
 from corner_detection.color_picker import ColorPicker
+from corner_detection.corner_detection import RobotCornerDetection
 from machine.predict import YoloModel
 from transmission.motors import Motor
 from transmission.serial_conn import OurSerial
 from warp_main import get_homography_mat, warp
-from color_quant.quantization import quantize_robot_colors
-import logging
-import logging_config.logging_config 
 
 logger = logging.getLogger(__name__)
 
-"""
-Gets first frame of the video and returns it. If frame can't be read or video isn't being 
-processed will print the problem, and return captured_image as none. 
-"""
-def key_frame(stream, CAMERA_STREAM):
+
+def key_frame(stream: cv2.VideoCapture | None, camera_stream: bool) -> np.ndarray | None:
+    """Reads the first frame of the stream and returns a copy of it.
+
+    If the stream is None or the frame can't be read, prints the problem and returns None.
+
+    Args:
+        stream: Open video or camera to read from.
+        camera_stream: Whether ``stream`` is a CameraStream. Unused.
+
+    Returns:
+        np.ndarray | None: Copy of the first BGR frame, or None if it couldn't be read.
+    """
     captured_image = None
 
     if stream is None:
@@ -39,11 +52,27 @@ def key_frame(stream, CAMERA_STREAM):
     return captured_image
 
 
-def read_prev_homography(captured_image, file_path):
+def read_prev_homography(
+    captured_image: np.ndarray, file_path: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Loads a saved homography matrix and warps the captured frame with it.
+
+    Args:
+        captured_image: BGR frame from key_frame(), used for the first-run warp.
+        file_path: Text file of 3 lines, each 3 floats separated by ", ", as written by
+            get_homography_mat().
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: ``(warped_frame, homography_matrix)``: the 700x700
+            warped BGR frame and the 3x3 float32 matrix.
+
+    Raises:
+        SystemExit: If the file is missing or isn't a 3x3 matrix (calls ``exit(1)``).
+    """
     homography_matrix = []
     homography_matrix_file = file_path
     try:
-        with open(homography_matrix_file, "r") as file:
+        with open(homography_matrix_file) as file:
             for line in file:
                 row = list(map(float, line.strip().split(", ")))
                 homography_matrix.append(row)
@@ -59,7 +88,20 @@ def read_prev_homography(captured_image, file_path):
     return warped_frame, homography_matrix
 
 
-def make_new_homography(captured_image, selection_scale=1.0):
+def make_new_homography(
+    captured_image: np.ndarray | None, selection_scale: float = 1.0
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """Has the user click the four arena corners, then warps the captured frame with the result.
+
+    Args:
+        captured_image: BGR frame from key_frame(), or None if nothing was captured.
+        selection_scale: Scale of the corner-clicking window. Clicks are mapped back to
+            full-size coordinates.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray] | None: ``(warped_frame, homography_matrix)``, or None
+            if ``captured_image`` is None.
+    """
     if captured_image is None:
         print("No image captured. Press '0' to capture image.")
         return
@@ -71,11 +113,23 @@ def make_new_homography(captured_image, selection_scale=1.0):
     return warped_frame, homography_matrix
 
 
-def read_prev_colors(file_path):
+def read_prev_colors(file_path: str) -> list[list[int]]:
+    """Loads the three HSV colors saved by a previous run's color picker.
+
+    Args:
+        file_path: Text file of exactly 3 lines of "H, S, V" ints, as written by ColorPicker.
+
+    Returns:
+        list[list[int]]: Three [H, S, V] colors in [robot, front, back] order.
+
+    Raises:
+        SystemExit: If the file is missing, malformed, or doesn't have exactly 3 lines
+            (calls ``exit(1)``).
+    """
     selected_colors = []
     selected_colors_file = file_path
     try:
-        with open(selected_colors_file, "r") as file:
+        with open(selected_colors_file) as file:
             for line in file:
                 hsv = list(map(int, line.strip().split(", ")))
                 selected_colors.append(hsv)
@@ -87,7 +141,16 @@ def read_prev_colors(file_path):
     return selected_colors
 
 
-def make_new_colors(output_file_path, warped_frame):
+def make_new_colors(output_file_path: str, warped_frame: np.ndarray) -> list[np.ndarray]:
+    """Has the user pick the three colors, saves them to a file, and returns them.
+
+    Args:
+        output_file_path: Path to write, one "H, S, V" line per color.
+        warped_frame: Warped BGR arena frame to pick colors from.
+
+    Returns:
+        list[np.ndarray]: Three [H, S, V] colors in [robot, front, back] order.
+    """
     selected_colors = ColorPicker.pick_colors(warped_frame)
     with open(output_file_path, "w") as file:
         for color in selected_colors:
@@ -95,42 +158,76 @@ def make_new_colors(output_file_path, warped_frame):
     return selected_colors
 
 
-def get_predictor(MODEL_NAME, OD_IMG_SIZE, segment=False):
+def get_predictor(model_name: str, od_img_size: int, segment: bool = False) -> YoloModel:
+    """Loads the object detection model in the fastest format this machine supports.
+
+    Uses the first available of:
+        1. NVIDIA GPU (CUDA): TensorRT.
+        2. Apple silicon (MPS): CoreML.
+        3. Intel GPU: OpenVINO.
+        4. CPU that OpenVINO can use: OpenVINO.
+        5. Otherwise: ONNX on CPU.
+
+    Args:
+        model_name: Model folder under machine/models/, e.g. "NanoSegAaron".
+        od_img_size: Input size in pixels the model was exported at. Must be a multiple of 32.
+        segment: Whether to load a segmentation model (masks) instead of a detection model.
+
+    Returns:
+        YoloModel: The loaded predictor.
+    """
     if torch.cuda.is_available():
-        print(f"Using {MODEL_NAME} on CUDA for object detection.")
-        predictor = YoloModel(MODEL_NAME, "TensorRT",
-                              OD_IMG_SIZE, device="cuda", segment=segment)
+        print(f"Using {model_name} on CUDA for object detection.")
+        predictor = YoloModel(model_name, "TensorRT",
+                              od_img_size, device="cuda", segment=segment)
 
     elif torch.backends.mps.is_available():
-        print(f"Using {MODEL_NAME} with CoreML for object detection.")
-        predictor = YoloModel(MODEL_NAME, "CoreML", OD_IMG_SIZE, segment=segment)
+        print(f"Using {model_name} with CoreML for object detection.")
+        predictor = YoloModel(model_name, "CoreML", od_img_size, segment=segment)
 
     # CoreML is better for all Macs i'm pretty sure
     # elif torch.backends.mps.is_available():
-    #     print(f"Using {MODEL_NAME} on MPS for object detection.")
-    #     predictor = YoloModel(MODEL_NAME, "PT", OD_IMG_SIZE, device="mps")
+    #     print(f"Using {model_name} on MPS for object detection.")
+    #     predictor = YoloModel(model_name, "PT", od_img_size, device="mps")
 
     elif ov.Core().get_available_devices() and "GPU" in ov.Core().get_available_devices():
-        print(f"Using {MODEL_NAME} with OpenVINO on GPU for object detection.")
-        predictor = YoloModel(MODEL_NAME, "OpenVINO", OD_IMG_SIZE, device="intel:gpu", segment=segment)
+        print(f"Using {model_name} with OpenVINO on GPU for object detection.")
+        predictor = YoloModel(model_name, "OpenVINO", od_img_size, device="intel:gpu", segment=segment)
 
     elif ov.Core().get_available_devices() and "CPU" in ov.Core().get_available_devices():
-        print(f"Using {MODEL_NAME} with OpenVINO on CPU for object detection.")
-        predictor = YoloModel(MODEL_NAME, "OpenVINO", OD_IMG_SIZE, device="cpu", segment=segment)
+        print(f"Using {model_name} with OpenVINO on CPU for object detection.")
+        predictor = YoloModel(model_name, "OpenVINO", od_img_size, device="cpu", segment=segment)
 
     else:
-        print(f"Using {MODEL_NAME} with ONNX on CPU for object detection.")
-        predictor = YoloModel(MODEL_NAME, "ONNX", OD_IMG_SIZE, device="cpu", segment=segment)
+        print(f"Using {model_name} with ONNX on CPU for object detection.")
+        predictor = YoloModel(model_name, "ONNX", od_img_size, device="cpu", segment=segment)
     return predictor
 
 
-def get_motor_groups(JANK_CONTROLLER, speed_motor_channel, turn_motor_channel, weapon_motor_channel):
+def get_motor_groups(
+    jank_controller: bool,
+    speed_motor_channel: int,
+    turn_motor_channel: int,
+    weapon_motor_channel: int,
+) -> tuple[OurSerial, Motor, Motor]:
+    """Opens the serial link to the Arduino at 115200 baud and creates the drive and weapon motors.
+
+    Args:
+        jank_controller: Whether we're using the deprecated backup controller, which starts
+            the weapon motor at speed -1.
+        speed_motor_channel: FlySky channel for forward/backward speed.
+        turn_motor_channel: FlySky channel for turning.
+        weapon_motor_channel: FlySky channel for the weapon.
+
+    Returns:
+        tuple[OurSerial, Motor, Motor]: ``(ser, motor_group, weapon_motor_group)``.
+    """
     # 5.1: Defining Transmission Object if we're using a live video
     # Updated from 9600 to handle higher fps, push new arduino code 115200
     ser = OurSerial(baudrate=115200)
     motor_group = Motor(ser=ser, channel=speed_motor_channel,
                         channel2=turn_motor_channel)
-    if JANK_CONTROLLER:
+    if jank_controller:
         weapon_motor_group = Motor(
             ser=ser, channel=weapon_motor_channel, speed=-1)
     else:
@@ -138,13 +235,37 @@ def get_motor_groups(JANK_CONTROLLER, speed_motor_channel, turn_motor_channel, w
     return ser, motor_group, weapon_motor_group
 
 
-def first_run(predictor, warped_frame, SHOW_FRAME, corner_detection, selected_colors, area_threshold):
+def first_run(
+    predictor: YoloModel,
+    warped_frame: np.ndarray,
+    show_frame: bool,
+    corner_detection: RobotCornerDetection,
+    selected_colors: list[list[int]],
+    area_threshold: int,
+) -> Ram:
+    """Runs the whole pipeline once on the key frame and builds the algorithm from the result.
+
+    Unlike main_helpers.first_run(), opens no windows.
+
+    Args:
+        predictor: Object detection model from get_predictor().
+        warped_frame: Warped BGR key frame.
+        show_frame: Passed to predictor.predict() as ``show``, which it currently ignores.
+        corner_detection: Corner detection instance. This call sets its bots and initial
+            color threshold.
+        selected_colors: Three [H, S, V] colors in [robot, front, back] order.
+        area_threshold: Minimum pixel area for a corner blob.
+
+    Returns:
+        Ram: Algorithm initialized with Huey's and the enemy's positions if both were found;
+            otherwise a Ram with default positions.
+    """
     # 6. Do an initial run of ML and Corner. Initialize Algo
-    first_run_ml = predictor.predict(warped_frame, show=SHOW_FRAME)
+    first_run_ml = predictor.predict(warped_frame, show=show_frame)
     first_run_ml = quantize(first_run_ml, selected_colors,
                             show=False, is_flipped=1)
     corner_detection.set_bots(first_run_ml)
-    first_run_orientation, confidence = corner_detection.corner_detection_main(area_threshold, threshold_set=False, previous_orientations=[])
+    first_run_orientation, _confidence = corner_detection.corner_detection_main(area_threshold, threshold_set=False, previous_orientations=[])
 
     if first_run_orientation and first_run_orientation["huey"] and first_run_orientation["enemy"]:
         # Ensure single enemy
@@ -173,7 +294,48 @@ def first_run(predictor, warped_frame, SHOW_FRAME, corner_detection, selected_co
     return algorithm
 
 
-def display_angles(detected_bots_with_data, move_dictionary, image, initial_run=False, is_recovering=False, is_backing=False, against_wall="", moving_forward=-1, is_flipped=False, weapon_on=False, centroids=[], is_confident=0, show=True):
+def display_angles(
+    detected_bots_with_data: dict | None,
+    move_dictionary: dict[str, float] | None,
+    image: np.ndarray,
+    initial_run: bool = False,
+    is_recovering: bool = False,
+    is_backing: bool = False,
+    against_wall: str = "",
+    moving_forward: int = -1,
+    is_flipped: int = 1,
+    weapon_on: bool = False,
+    centroids: np.ndarray | list | None = None,
+    is_confident: int = 0,
+    show: bool = True,
+) -> np.ndarray:
+    """Draws Huey's orientation, the algorithm's desired heading, and status labels on the frame.
+
+    Same as main_helpers.display_angles() without the weapon speed label. Draws on ``image``
+    in place.
+
+    Args:
+        detected_bots_with_data: corner_detection_main() output. Uses Huey's "center",
+            "bbox", and "orientation".
+        move_dictionary: ram_ram() output. Uses "turn".
+        image: Warped BGR frame to draw on.
+        initial_run: Whether this is called from first_run(). Only changes the window title.
+        is_recovering: Ram.is_recovering.
+        is_backing: Ram.is_backing, whether Huey is escaping a wall.
+        against_wall: Ram.against_wall, "LEFT" or "RIGHT".
+        moving_forward: Ram.moving_forward. Positive shows FORWARD, otherwise BACKWARD.
+        is_flipped: -1 if Huey is upside down, 1 if right side up.
+        weapon_on: Whether the weapon is on this frame.
+        centroids: RobotCornerDetection.centroids, [front_points, back_points] in Huey-crop
+            pixels. None draws none.
+        is_confident: Corner detection confidence. 1 shows CORNER CONFIDENT.
+        show: Whether to show the image in a window.
+
+    Returns:
+        np.ndarray: ``image``, with the overlays drawn.
+    """
+    if centroids is None:
+        centroids = []
     if is_recovering:
         cv2.putText(image, "RECOVERING", (550, 50),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.67, (0, 0, 255), 2)
@@ -183,7 +345,7 @@ def display_angles(detected_bots_with_data, move_dictionary, image, initial_run=
     if is_confident == 1:
         cv2.putText(image, "CORNER CONFIDENT", (25, image.shape[0] - 30),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.67, (255, 19, 240), 2)
-        
+
     if is_backing:
         if moving_forward > 0:
             cv2.putText(image, "FORWARD: " + against_wall, (450, 50),
@@ -266,21 +428,48 @@ def display_angles(detected_bots_with_data, move_dictionary, image, initial_run=
     # cv2.waitKey(1)
 
 
-def initialize_quantization():
+def initialize_quantization() -> None:
+    """Runs OpenCV's BGR->Lab and BGR->HSV conversions once on a dummy image.
+
+    This pays their one-time setup cost before the match instead of on the first frame.
+    """
     dummy = np.zeros((8, 8, 3), dtype=np.uint8)
     _ = cv2.cvtColor(dummy, cv2.COLOR_BGR2LAB)
     _ = cv2.cvtColor(dummy, cv2.COLOR_BGR2HSV)
 
-def quantize(detected_bots, selected_colors, show, is_flipped=1, settings=None):
-    
+def quantize(
+    detected_bots: dict[str, list[dict]],
+    selected_colors: list[list[int]],
+    show: bool,
+    is_flipped: int = 1,
+    settings: dict | None = None,
+) -> dict[str, list[dict]]:
+    """Snaps each bot crop's colors to the selected colors so corner detection sees clean blobs.
+
+    Pixels within the Lab distance threshold of a selected color become that color;
+    everything else becomes black. Housebot crops are left alone.
+
+    Threshold:
+        - No settings: 18 right side up, 22 flipped.
+        - With settings: ``settings["threshold"]``, times 1.1 if flipped.
+
+    Args:
+        detected_bots: predictor.predict() output. Each ``["bots"][i]["img"]`` is replaced
+            in place.
+        selected_colors: Three [H, S, V] colors in [robot, front, back] order.
+        show: Whether quantize_robot_colors() shows each quantized crop in a window.
+        is_flipped: -1 if Huey is upside down, 1 if right side up.
+        settings: One entry from quant_settings.json, with "threshold" and
+            "quantization_weights" ([L, a, b]). None uses the defaults above.
+
+    Returns:
+        dict[str, list[dict]]: ``detected_bots`` (the same dict), with quantized crops.
+    """
     print(f"is_flipped: {is_flipped}")
 
     # Settings if no custom settings are input:
     custom_weights = None
-    if(is_flipped == 1):
-        threshold = 18
-    else:
-        threshold = 22
+    threshold = 18 if is_flipped == 1 else 22
 
     # Settings if we DO have custom settings
     if settings:
@@ -305,12 +494,21 @@ def quantize(detected_bots, selected_colors, show, is_flipped=1, settings=None):
 
     return detected_bots
 
-def draw_yaw_text(image, yaw_value,unflipped, valid=True):
-    """Draws the yaw value in degrees onto the OpenCV image window."""
+def draw_yaw_text(
+    image: np.ndarray, yaw_value: float | None, unflipped: float, valid: bool = True
+) -> None:
+    """Draws the yaw value in degrees onto the OpenCV image window.
+
+    Args:
+        image: Frame to draw on, in place.
+        yaw_value: IMU yaw in degrees. Draws nothing if None.
+        unflipped: Shown as "Unflipped: ... deg".
+        valid: Whether the IMU reading is trusted. Shown as "Valid sensor".
+    """
     print(f"unflipped: {unflipped}")
     if yaw_value is None:
         return
-    
+
     cv2.putText(
         image,
         f"Yaw: {yaw_value:.2f} deg, Unflipped: {unflipped:.2f} deg, Valid sensor: {valid}",
@@ -322,9 +520,14 @@ def draw_yaw_text(image, yaw_value,unflipped, valid=True):
     )
 
 
-def draw_hud(image, fps10=None, move_dictionary=None, iteration=None, playback_speed=None):
-    """
-    Draw a heads-up display (HUD) showing real-time metrics on the image.
+def draw_hud(
+    image: np.ndarray | None,
+    fps10: float | None = None,
+    move_dictionary: dict[str, float] | None = None,
+    iteration: int | None = None,
+    playback_speed: float | None = None,
+) -> np.ndarray | None:
+    """Draw a heads-up display (HUD) showing real-time metrics on the image.
 
     Args:
         image: The image to draw the HUD on
@@ -344,7 +547,6 @@ def draw_hud(image, fps10=None, move_dictionary=None, iteration=None, playback_s
     font_scale = 0.6
     thickness = 2
     text_color = (0, 255, 0)  # Green color in BGR
-    bg_color = (0, 0, 0)  # Black background
     x_offset = 10
     y_offset = 30
     line_height = 28
@@ -389,7 +591,18 @@ def draw_hud(image, fps10=None, move_dictionary=None, iteration=None, playback_s
         line_num += 1
 
     # Helper to draw bar
-    def draw_bar_graphic(val, x_start, y_baseline):
+    def draw_bar_graphic(val: float, x_start: int, y_baseline: int) -> int:
+        """Draws a bar centered on 0 showing a value from -1 to 1.
+
+        Args:
+            val: Value to show, clamped to [-1, 1]. Positive fills green to the right,
+                negative fills red to the left.
+            x_start: Left edge of the bar in pixels.
+            y_baseline: Text baseline of the HUD line the bar sits on.
+
+        Returns:
+            int: x position just right of the bar, where the value text goes.
+        """
         bar_width = 120
         bar_height = 14
         bar_y = y_baseline - bar_height + 3  # Shift up slightly from baseline
@@ -420,7 +633,7 @@ def draw_hud(image, fps10=None, move_dictionary=None, iteration=None, playback_s
         val = move_dictionary['speed']
         label = "Speed: "
         cv2.putText(image, label, (x_offset, y_offset + line_num * line_height), font, font_scale, text_color, thickness)
-        
+
         next_x = draw_bar_graphic(val, x_offset + 90, y_offset + line_num * line_height)
         cv2.putText(image, f"{val:.2f}", (next_x, y_offset + line_num * line_height), font, font_scale, text_color, thickness)
         line_num += 1
@@ -430,7 +643,7 @@ def draw_hud(image, fps10=None, move_dictionary=None, iteration=None, playback_s
         val = move_dictionary['turn']
         label = "Turn: "
         cv2.putText(image, label, (x_offset, y_offset + line_num * line_height), font, font_scale, text_color, thickness)
-        
+
         next_x = draw_bar_graphic(val, x_offset + 90, y_offset + line_num * line_height)
         cv2.putText(image, f"{val:.2f}", (next_x, y_offset + line_num * line_height), font, font_scale, text_color, thickness)
         line_num += 1

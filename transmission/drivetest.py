@@ -1,8 +1,10 @@
+"""Drives the turn channel through a fixed back-and-forth sequence to test the transmitter link."""
+
+import time
+
 from motors import Motor
 from serial_conn import OurSerial
-import time
-import serial
-import serial.tools.list_ports
+
 # review if we actually need these ^^^ #
 
 ser = OurSerial()

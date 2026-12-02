@@ -12,12 +12,12 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
-def makeGraph() -> None:
+def make_graph() -> None:
     """Plots each column of color_output.csv as a line of color percentage over frame number.
 
     Reads color_output.csv from the current working directory and logs some quick stats about the
     data at DEBUG level. Each column gets its own color, drawn as a solid line with a lighter dotted
-    line on top. The graph is saved as color_percentage_graph.png in the current working directory 
+    line on top. The graph is saved as color_percentage_graph.png in the current working directory
     and then shown in a window.
 
     Returns:
@@ -43,7 +43,7 @@ def makeGraph() -> None:
     logger.debug(f"Huey: min={df.iloc[:, 0].min()}, max={df.iloc[:, 0].max()}")
     logger.debug(f"Enemy: min={df.iloc[:, 1].min()}, max={df.iloc[:, 1].max()}")
     # Create figure and axis
-    fig, ax = plt.subplots(figsize=(12, 6))
+    _fig, ax = plt.subplots(figsize=(12, 6))
 
     # Define color pairs for each column (two distinct colors per column)
     color_pairs = [
@@ -96,4 +96,4 @@ def makeGraph() -> None:
     logger.info("\nGraph created successfully!")
 
 
-makeGraph()
+make_graph()

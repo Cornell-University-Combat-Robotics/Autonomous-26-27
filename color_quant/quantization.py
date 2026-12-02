@@ -1,12 +1,11 @@
 """Takes in robot image, and turns every bixel in it to one of our colors."""
 
+import logging
+import time
+
 import cv2
-from typing import List
 import numpy as np
 from corner_detection.color_picker import ColorPicker
-import time
-import logging
-import logging_config.logging_config
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +16,7 @@ def quantize_robot_colors(
     thresh_lab: float = 25.0,
     keep_background: bool = True,
     show: bool = False,
-    custom_weights: List[float] = None,
+    custom_weights: list[float] | None = None,
 ) -> np.ndarray:
     """Takes in BGR image, converts to Lab, then snaps colors to color picker, and makes other pixels either unchanged or black. Converts back to BGR, and returns.
 
@@ -32,8 +31,8 @@ def quantize_robot_colors(
     Returns:
         out_img : Quantized image in BGR.
     """
-    H, W = img_bgr.shape[:2]
-    N = H * W
+    h, w = img_bgr.shape[:2]
+    h * w
 
     # OG Goat params from Ryan Tuning, best for Huey v Prince
     # thresh_lab = 24.725 #Ryan god tuning
@@ -42,10 +41,10 @@ def quantize_robot_colors(
     # Define weights for L, a, and b
     # Setting L_weight to 0.0 ignores brightness entirely.
     # Setting it to 0.2 makes it matter, but much less than color.
-    L_weight = 0.05
-    weights = np.array([L_weight, 1.0, 1.0], dtype=np.float32)  # WEIGHTS: CIELAB color space
+    l_weight = 0.05
+    weights = np.array([l_weight, 1.0, 1.0], dtype=np.float32)  # WEIGHTS: CIELAB color space
     if custom_weights:
-        L_weight = custom_weights[0]
+        l_weight = custom_weights[0]
         weights = np.array(custom_weights, dtype=np.float32)
 
     # Convert image to Lab
@@ -89,13 +88,8 @@ def quantize_robot_colors(
     # Pixels close enough to some robot color
     mask_robot = min_dist2 < thresh2  # shape (N,)
 
-    # Build output image
-    if keep_background:
-        # Start from original image
-        out_img = img_bgr.copy()
-    else:
-        # Everything black by default
-        out_img = np.zeros_like(img_bgr)
+    # Build output image: start from the original image, or all black
+    out_img = img_bgr.copy() if keep_background else np.zeros_like(img_bgr)
 
     flat_out = out_img.reshape(-1, 3)
 

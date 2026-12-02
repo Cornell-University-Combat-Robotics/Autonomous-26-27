@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Upload local testing videos that aren't already in the team's Box folder.
 
 See box_sync.py for how the Box folder is located.

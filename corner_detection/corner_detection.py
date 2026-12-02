@@ -1,10 +1,11 @@
 """Identifies Huey among the detected bots and finds its orientation from its corner colors."""
 
 import logging
+import math
 import os
 from collections import deque
+
 import cv2
-import math
 import numpy as np
 
 from .corner_detection_helpers import (
@@ -21,12 +22,10 @@ logger = logging.getLogger(__name__)
 
 
 class RobotCornerDetection:
-    """
-    A class for detecting the corners and orientation of robots in images
-    based on their unique colors and shapes.
+    """Detects the corners and orientation of robots in images from their colors and shapes.
 
     Attributes:
-        LENGTH_BUFFER (int) : Class constant, 20. 
+        LENGTH_BUFFER (int) : Class constant, 20.
         bots (dict) : Detections for the current frame, in the format returned
             by YoloModel.predict(): {"bots": [detection, ...], "housebot": [...]}.
             Empty list until set_bots() is called during the match.

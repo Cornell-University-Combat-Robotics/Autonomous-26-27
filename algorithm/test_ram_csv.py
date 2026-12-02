@@ -134,7 +134,6 @@ def test_file_update(
         angle: Error angle to the enemy.
         direction: Arena-edge escape direction.
     """
-
     if fpath is None:
         test_file_init()
 

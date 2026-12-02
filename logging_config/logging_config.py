@@ -1,14 +1,20 @@
+"""Sets up the repo-wide logger with a custom TRACE level and per-run log files.
+
+Importing this module installs ``Logger`` as the default logger class, so every
+``logging.getLogger(name)`` afterward logs to the console, to ``logs/{RUN_NAME}/{name}.log``,
+and to the run-wide ``logs/{RUN_NAME}/all.log``.
+"""
+
 # Our style reference: https://medium.com/@aman.deep291098/python-custom-logging-made-easy-c89f4972af95
 
 import logging
 import math
 import os
 import sys
-from time import time
-from types import FrameType, ModuleType
 from datetime import datetime
+from types import FrameType, ModuleType
 
-# These values are all relative levels, higher means more important. 
+# These values are all relative levels, higher means more important.
 # For example, if the logger is set to INFO_LEVEL, only info, warnings and errors will be logged, as 20, 30, 40 >= 20.
 ERROR_LEVEL = 40
 WARNING_LEVEL = 30
