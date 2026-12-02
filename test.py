@@ -212,7 +212,7 @@ def main():
         initialize_quantization()
 
         # Get predictor, if anything goes wrong here, call Aaron #TODO: Document better
-        predictor = get_predictor(MODEL_NAME, OD_IMG_SIZE, SEGMENT=SEGMENT)
+        predictor = get_predictor(MODEL_NAME, OD_IMG_SIZE, segment=SEGMENT)
 
         if IMU_ENABLED:
             imu_sensor = IMU_sensor()
@@ -220,7 +220,7 @@ def main():
         
 
         # Initialize corner detection
-        corner_detection = RobotCornerDetection(selected_colors, False, False, BLACKOUT=BLACKOUT, thresh=0.4, frame_rate = FRAME_RATE)
+        corner_detection = RobotCornerDetection(selected_colors, False, False, blackout=BLACKOUT, thresh=0.4, frame_rate = FRAME_RATE)
 
         # Initialize transmission TODO: Figure out whether we need weapon_motor_group and JANK_CONTROLLER
         if IS_TRANSMITTING:
@@ -378,10 +378,13 @@ def main():
                         detected_bots_with_data, confidence = corner_detection.corner_detection_main(area_threshold, algorithm.huey_previous_orientations, is_flipped=is_flipped, tolerance=15)
 
                         num_corners = 0
-                        corner_count[5] += 1
-                        for i in range(len(corner_detection.centroids)):
-                            for p in corner_detection.centroids[i]:
-                                num_corners += 1
+                        corner_count[5] += 1 # total number of corners
+                        if corner_detection.corner_method == 3:
+                            num_corners = 3
+                        else:
+                            for i in range(len(corner_detection.centroids)):
+                                for p in corner_detection.centroids[i]:
+                                    num_corners += 1
                         corner_count[num_corners] += 1
 
                         if detected_bots_with_data["huey"]:

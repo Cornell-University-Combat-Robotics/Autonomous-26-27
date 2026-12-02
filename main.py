@@ -210,7 +210,7 @@ def main():
         initialize_quantization()
 
         # Get predictor, if anything goes wrong here, call Aaron #TODO: Document better
-        predictor = get_predictor(MODEL_NAME, OD_IMG_SIZE, SEGMENT=SEGMENT)
+        predictor = get_predictor(MODEL_NAME, OD_IMG_SIZE, segment=SEGMENT)
 
         if IMU_ENABLED:
             imu_sensor = IMU_sensor()
@@ -218,7 +218,7 @@ def main():
         
 
         # Initialize corner detection
-        corner_detection = RobotCornerDetection(selected_colors, False, False, BLACKOUT=BLACKOUT, thresh=0.4, frame_rate = FRAME_RATE)
+        corner_detection = RobotCornerDetection(selected_colors, False, False, blackout=BLACKOUT, thresh=0.4, frame_rate = FRAME_RATE)
 
         # Initialize transmission TODO: Figure out whether we need weapon_motor_group and JANK_CONTROLLER
         if IS_TRANSMITTING:
