@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Download a video, warp every frame to a top-down view, and save it as an mp4 in videos/.
 
 Set VIDEO_URL below to the video you want, then run this script. It downloads
@@ -20,7 +19,7 @@ import cv2
 import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from warp import FloorWarper, close_review_window, pick_corners  # noqa: E402
+from warp import FloorWarper, close_review_window, pick_corners
 
 # ----------------------------- config ---------------------------------------
 

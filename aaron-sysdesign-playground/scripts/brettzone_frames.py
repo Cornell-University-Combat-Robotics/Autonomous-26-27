@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Scrape a few frames from NHRL fights on BrettZone and upload to Roboflow.
 
@@ -68,7 +67,12 @@ import requests
 
 # warp/ lives at the repo root, a level up from scripts/.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from warp import FloorWarper, close_review_window, pick_corners, review_warp  # noqa: E402
+from warp import (
+    FloorWarper,
+    close_review_window,
+    pick_corners,
+    review_warp,
+)
 
 # ----------------------------- config ---------------------------------------
 
@@ -86,7 +90,7 @@ QUALITY = "proxy720"          # proxy720 | proxy360 | s3path (original)
 FRAMES_PER_VIDEO = 4          # sampled evenly across the fight
 SKIP_HEAD_SECONDS = 8         # skip the very start (bots parked in squares)
 MAX_WORKERS = 6               # be polite to their CDN
-TOURNAMENT_SKIP = re.compile(r"livestats|test|dummy|soccer", re.I)
+TOURNAMENT_SKIP = re.compile(r"livestats|test|dummy|soccer", re.IGNORECASE)
 
 WARPER = FloorWarper()
 
@@ -105,7 +109,7 @@ def api_get(path: str, retries: int = 3) -> dict:
             r = requests.get(f"{API}{path}", headers=HEADERS, timeout=30)
             r.raise_for_status()
             return r.json()
-        except Exception as e:
+        except Exception:
             if attempt == retries - 1:
                 raise
             time.sleep(2 * (attempt + 1))
@@ -234,7 +238,7 @@ def resolve_warp_key(tid: str, game_id: str, cam: str) -> str:
 
 def get_tournaments(exclude_patterns: list[str] | None = None) -> list[dict]:
     ts = api_get("/tournaments")["tournaments"]
-    extra_skip = [re.compile(p, re.I) for p in (exclude_patterns or [])]
+    extra_skip = [re.compile(p, re.IGNORECASE) for p in (exclude_patterns or [])]
     keep = []
     for t in ts:
         if year_of(t) not in YEARS:
@@ -354,7 +358,7 @@ def upload_to_roboflow(files: list[Path], manifest: dict, batch_name: str = ROBO
                 tag_names=tags_for(f),
             )
             manifest["uploaded"].append(f.name)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - roboflow's upload raises bare Exception; one bad image shouldn't stop the batch
             print(f"  ! upload failed {f.name}: {e}")
         if i % 50 == 0:
             save_manifest(manifest)
@@ -377,7 +381,7 @@ def delete_from_roboflow(names: set[str], tag: str) -> None:
     while remaining:
         try:
             results = project.search(tag=tag, fields=["id", "name"], limit=limit, offset=offset)
-        except Exception as e:
+        except (requests.RequestException, KeyError) as e:
             print(f"  ! Roboflow search failed: {e}")
             break
         if not results:
@@ -394,7 +398,7 @@ def delete_from_roboflow(names: set[str], tag: str) -> None:
         try:
             project.delete_images(ids)
             print(f"  deleted {len(ids)} images from Roboflow")
-        except Exception as e:
+        except (requests.RequestException, RuntimeError) as e:
             print(f"  ! Roboflow deletion failed: {e}")
     if remaining:
         print(f"  ! {len(remaining)} previously-uploaded filenames weren't found "
@@ -475,7 +479,7 @@ def redo_match(tid: str, game_id: str, cam: str, manifest: dict, dry: bool) -> N
     try:
         fights = api_get(f"/tournaments/{tid}/fights").get("fights", [])
         feed = api_get(f"/video-feeds/fight/{tid}/{game_id}")
-    except Exception as e:
+    except requests.RequestException as e:
         print(f"  ! couldn't fetch match data for {override_key}: {e}")
         save_manifest(manifest)
         return
@@ -577,7 +581,7 @@ def main() -> None:
             game_id = f["id"]
             try:
                 feed = api_get(f"/video-feeds/fight/{tid}/{game_id}")
-            except Exception as e:
+            except requests.RequestException as e:
                 print(f"  ! feed fetch failed {tid}/{game_id}: {e}")
                 continue
 

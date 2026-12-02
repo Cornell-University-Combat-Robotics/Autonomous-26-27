@@ -262,11 +262,8 @@ class YoloModel:
         """
         for label, bots in bots_dict.items():
             for bot in bots:
-                # Choose color based on the class
-                if "housebot" in label:
-                    color = (0, 0, 255)  # Red for housebot
-                else:
-                    color = (255, 255, 255)  # White for bots
+                # Choose color based on the class: red for housebots, white for bots
+                color = (0, 0, 255) if "housebot" in label else (255, 255, 255)
 
                 # Draw segmentation outline and "cloud" if available
                 if "segment_points" in bot and bot["segment_points"] is not None:

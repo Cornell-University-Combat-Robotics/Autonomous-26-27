@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 Upload every frame in frames/ to Roboflow that isn't already uploaded --
 no BrettZone API calls, no ffmpeg, no corner-picking. Just the upload step

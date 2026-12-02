@@ -1,45 +1,34 @@
-# INCREDIBLY IMPORTANT: if you want to run this file you need to run it from outside 
-# of the testing directory or else the predict breaks so run python testing/collect_huey_imgs.py
+"""Saves unquantized crops of Huey from a test video, for labeling and quantization tuning.
 
+Runs object detection and corner detection on each frame to find Huey, and saves Huey's crop
+from the warped frame every COLLECTION_FREQ frames.
+"""
+
+# INCREDIBLY IMPORTANT: run this from the repo root (python tuning/color_quant/collect_huey_imgs.py).
+# The model and video paths are relative to the working directory, so predict breaks otherwise.
+
+import logging
 import os
 import sys
-import json
 import threading
-import pandas as pd
-import cv2
-import numpy as np
 import time
+from pathlib import Path
 
-current_dir = os.path.dirname(os.path.abspath(__file__))
-parent_dir = os.path.dirname(current_dir)
-sys.path.append(parent_dir)
+import cv2
 
-from datetime import datetime
-from camera_stream import CameraStream
-from runtimesheet.runtimesheet import RuntimeSheet
-import matplotlib.pyplot as plt
-from algorithm.ram import Ram
+# Repo root (two folders up from tuning/color_quant/), so the root modules below import.
+sys.path.append(str(Path(__file__).resolve().parents[2]))
+
 from corner_detection.corner_detection import RobotCornerDetection
 from main_helpers import (
-    display_angles,
-    draw_hud,
-    first_run,
-    get_motor_groups,
     get_predictor,
+    initialize_quantization,
     key_frame,
     make_new_colors,
     make_new_homography,
-    read_prev_colors,
-    read_prev_homography,
-    initialize_quantization,
-    quantize
+    quantize,
 )
-from warp_main import warp
-from warp_main import get_warp_maps
-from warp_main import warp_map
-
-import logging
-import logging_config.logging_config 
+from warp_main import get_warp_maps, warp_map
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +48,8 @@ camera_number = folder + "/test_videos/" + VIDEO_NAME
 save_folder = os.path.join("testing", "testing_data", VIDEO_NAME + time_string)
 os.makedirs(save_folder)
 
-def main():
+def main() -> None:
+    """Picks the warp and colors on a key frame, then saves Huey's crop every COLLECTION_FREQ frames."""
     predictor = get_predictor(MODEL_NAME, OD_IMG_SIZE)
 
     cap = cv2.VideoCapture(camera_number)
@@ -86,7 +76,7 @@ def main():
             break
 
         warped_frame = warp_map(frame, map_x, map_y)
-        
+
         detected_bots = predictor.predict(warped_frame)
         detected_bots = quantize(detected_bots, selected_colors, show=False, is_flipped=False)
 

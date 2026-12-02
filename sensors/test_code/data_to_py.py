@@ -1,7 +1,12 @@
-import serial
+"""Prints the rotation-vector and game-rotation yaw read straight from the ESP32 over serial.
+
+Standalone test without IMUSensor. Set the port at the top of the file; press Ctrl+C to stop.
+"""
+
 import json
-import time
 import math
+
+import serial
 
 windows = "COM3"
 mac = "/dev/tty.usbserial-0001"
@@ -10,16 +15,29 @@ ser.write(b"get_imu\n")
 line = ser.readline().decode('utf-8').strip()
 
 
-def quaternion_to_euler(q_w, q_x, q_y, q_z):
+def quaternion_to_euler(
+    q_w: float, q_x: float, q_y: float, q_z: float
+) -> tuple[float, float, float]:
+    """Converts an orientation quaternion to roll, pitch, and yaw.
+
+    Args:
+        q_w: Real part of the quaternion ("r" in the ESP32's JSON).
+        q_x: i component.
+        q_y: j component.
+        q_z: k component.
+
+    Returns:
+        tuple[float, float, float]: ``(roll, pitch, yaw)`` in radians.
+    """
     # Roll (x-axis rotation)
     roll = math.atan2(2 * (q_w * q_x + q_y * q_z), 1 - 2 * (q_x**2 + q_y**2))
-    
+
     # Pitch (y-axis rotation)
     pitch = math.asin(2 * (q_w * q_y - q_z * q_x))
-    
+
     # Yaw (z-axis rotation)
     yaw = math.atan2(2 * (q_w * q_z + q_x * q_y), 1 - 2 * (q_y**2 + q_z**2))
-    
+
     return roll, pitch, yaw
 
 
@@ -37,7 +55,7 @@ while (True):
         print(f"game yaw: {gyaw_to_deg}")
         # print(f"gravity: {dict["accelerometer"]["gravity_z"]}")
     except KeyboardInterrupt:
-        break 
+        break
     except Exception as e:
         print(e)
         continue

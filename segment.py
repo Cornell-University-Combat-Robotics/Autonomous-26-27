@@ -1,12 +1,17 @@
-from warp_main import get_warp_maps, warp_map
-from main_helpers import key_frame, make_new_homography
-import cv2
-import numpy as np
+"""Plays a test video through a YOLO segmentation model to check its masks by eye.
+
+Standalone demo, not part of the match pipeline. Pick a key frame with '0' and click the
+four arena corners; the warped video then plays with masks and boxes drawn. Press 'q' to
+quit. The model and video paths are set at the top of main().
+"""
+import logging
 import os
 import sys
+
+import cv2
+from main_helpers import key_frame, make_new_homography
 from ultralytics import YOLO
-import logging
-import logging_config.logging_config 
+from warp_main import get_warp_maps, warp_map
 
 logger = logging.getLogger(__name__)
 
@@ -15,32 +20,37 @@ logger = logging.getLogger(__name__)
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 
-def main():
+def main() -> None:
+    """Runs the segmentation demo: key frame, corner selection, then annotated playback.
+
+    Logs why and returns early if the model file or video is missing, or if no frame is
+    selected.
+    """
     # --- Configuration ---
     # This script expects a YOLO segmentation model to be present at this path.
-    MODEL_NAME = "NanoSegHueyPrince"
-    MODEL_PATH = os.path.join("machine", "models", MODEL_NAME, "640", MODEL_NAME + ".mlpackage")
-    # MODEL_PATH = os.path.join(
-        # "machine", "models", MODEL_NAME, "640", MODEL_NAME + ".pt")
+    model_name = "NanoSegHueyPrince"
+    model_path = os.path.join("machine", "models", model_name, "640", model_name + ".mlpackage")
+    # model_path = os.path.join(
+        # "machine", "models", model_name, "640", model_name + ".pt")
 
-    VIDEO_PATH = os.path.join(
+    video_path = os.path.join(
         "main_files", "test_videos", "huey_vs_prince.mp4")
 
     # --- Model Loading ---
-    if not os.path.exists(MODEL_PATH):
-        logger.warning(f"Error: Model file not found at {MODEL_PATH}")
+    if not os.path.exists(model_path):
+        logger.warning(f"Error: Model file not found at {model_path}")
         logger.info(
-            f"Please download a YOLO segmentation model (e.g., yolov8n-seg.pt) and place it in machine/models/ as {MODEL_NAME}")
+            f"Please download a YOLO segmentation model (e.g., yolov8n-seg.pt) and place it in machine/models/ as {model_name}")
         return
 
-    logger.info(f"Loading model from {MODEL_PATH}...")
-    model = YOLO(MODEL_PATH, task='segment')
+    logger.info(f"Loading model from {model_path}...")
+    model = YOLO(model_path, task='segment')
     logger.info("Model loaded.")
 
     # --- Video Input & Homography ---
-    cap = cv2.VideoCapture(VIDEO_PATH)
+    cap = cv2.VideoCapture(video_path)
     if not cap.isOpened():
-        logger.info(f"Error: Could not open video file {VIDEO_PATH}")
+        logger.info(f"Error: Could not open video file {video_path}")
         return
 
     logger.info("\nPlease select a frame for homography by pressing '0'.")

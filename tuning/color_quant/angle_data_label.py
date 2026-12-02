@@ -1,16 +1,23 @@
-import os
-import cv2
+"""Hand-labels Huey's orientation in each image of a dataset folder and saves them to a CSV.
+
+Click to set the angle from the image center (or click the tail, then the head, if
+MANUAL_CENTER). ENTER saves and moves on, S skips, Q quits. The labels in angles_output.csv are
+what corner_testing_main.py scores against.
+"""
+
 import csv
-import math
-import numpy as np
 import logging
-import logging_config.logging_config 
+import math
+import os
+
+import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
 # Settings
 DATA_SET_NAME = "bluey"   # Name of your dataset folder in "testing_data"
-MANUAL_CENTER = False         # Allows you to select the center of the bot by hand 
+MANUAL_CENTER = False         # Allows you to select the center of the bot by hand
 
 # --- Change this to your folder path ---
 ALL_TRAINING_DATA_PATH = "testing_data/"
@@ -30,8 +37,19 @@ state = {
     "window_name": "Image Viewer",
 }
 
-def draw_overlay(img, tail=None, angle=None):
-    """Draw tail marker and angle line on a copy of the image."""
+def draw_overlay(
+    img: np.ndarray, tail: tuple[int, int] | None = None, angle: float | None = None
+) -> np.ndarray:
+    """Draw tail marker and angle line on a copy of the image.
+
+    Args:
+        img: Image to draw on. Not modified.
+        tail: Start of the angle line in pixels. If None, only the instructions are drawn.
+        angle: Labeled angle in degrees, counterclockwise from the +x axis. If None, no line.
+
+    Returns:
+        np.ndarray: The copy with the overlay and instructions drawn.
+    """
     overlay = img.copy()
 
     if tail is not None:
@@ -78,7 +96,16 @@ def draw_overlay(img, tail=None, angle=None):
 
     return overlay
 
-def mouse_callback(event, x, y, flags, param):
+def mouse_callback(event: int, x: int, y: int, flags: int, param: object) -> None:
+    """Sets the angle from a left click, or the tail on the first click if MANUAL_CENTER.
+
+    Args:
+        event: OpenCV mouse event. Only cv2.EVENT_LBUTTONDOWN is handled.
+        x: Click x in pixels.
+        y: Click y in pixels.
+        flags: Unused; required by cv2.setMouseCallback.
+        param: Unused; required by cv2.setMouseCallback.
+    """
     if event == cv2.EVENT_LBUTTONDOWN:
         if MANUAL_CENTER and state["tail"] is None:
                 # First click: set the tail point (< head ---------- tail )
@@ -90,7 +117,7 @@ def mouse_callback(event, x, y, flags, param):
             if MANUAL_CENTER:
                 tx, ty = state["tail"]
             else:
-                tx, ty = state["center"] 
+                tx, ty = state["center"]
 
             dx = x - tx
             dy = ty - y  # flip y for standard angle convention (up = positive)
@@ -105,7 +132,8 @@ def mouse_callback(event, x, y, flags, param):
             cv2.imshow(state["window_name"], updated)
 
 
-def main():
+def main() -> None:
+    """Shows each image for labeling, then writes the labels to CSV_OUTPUT."""
     results = []
 
     image_files = sorted([
@@ -130,10 +158,10 @@ def main():
             continue
 
         # Upscale to fit target window size
-        TARGET_WIDTH = 600
-        TARGET_HEIGHT = 600
+        target_width = 600
+        target_height = 600
         h, w = image.shape[:2]
-        scale = min(TARGET_WIDTH / w, TARGET_HEIGHT / h)
+        scale = min(target_width / w, target_height / h)
         if scale > 1.0:
             image = cv2.resize(image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
 
@@ -178,7 +206,7 @@ def main():
     _write_csv(results)
 
 
-def _write_csv(results):
+def _write_csv(results: list[dict[str, str | float]]) -> None:
     with open(CSV_OUTPUT, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["filename", "angle"])
         writer.writeheader()

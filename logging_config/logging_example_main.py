@@ -1,5 +1,11 @@
+"""Example of using the custom logger from a main module.
+
+Logs at each level, calls a service that logs to its own file, and raises two errors on purpose
+to show how caught exceptions are logged.
+"""
+
 import logging
-import logging_config
+
 from logging_example_service import log_service
 
 # Importing logging_config is what installs the custom Logger class
@@ -10,13 +16,22 @@ logger.info("This is an info message from the main module.")
 log_service()
 
 
-def example_fn(x: int):
+def example_fn(x: int) -> int:
+    """Adds one to a number, as a stand-in for real work inside the example loop.
+
+    Args:
+        x: Number to increment.
+
+    Returns:
+        int: ``x + 1``.
+    """
     return x + 1
 
 
 error_example = True
 
-def main():
+def main() -> None:
+    """Logs at each level from nested blocks, raising errors on purpose if error_example is True."""
     try:
         # Initialize camera
         logger.info("Initializing camera...")
@@ -33,7 +48,7 @@ def main():
             # Example Loop
             logger.trace("Pre Loop")
             corners = 0
-            for i in range(10):
+            for _i in range(10):
                 corners = example_fn(corners)
                 logger.trace("in loop line 31, iteration")
 

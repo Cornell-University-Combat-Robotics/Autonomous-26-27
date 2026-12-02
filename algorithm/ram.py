@@ -214,17 +214,17 @@ class Ram:
         self.left, self.right = left, right
         return {"left": self.left, "right": self.right, "speed": speed, "turn": turn}
 
-    def huey_enemy_radius(self):
+    def huey_enemy_radius(self) -> float:
         """Returns straight line distance between bot and enemy.
-        
+
         Returns:
             Float of straight line distance between bot and enemy
         """
         return np.linalg.norm(self.enemy_position - self.huey_position)
 
-    def huey_enemy_heading(self):
+    def huey_enemy_heading(self) -> float:
         """Returns the difference in angle between the direction bot is facing and the line from bot to the enemy.
-        
+
         Returns:
             Returns the difference in angle between the direction bot is facing and the line from bot to the enemy.
         """
