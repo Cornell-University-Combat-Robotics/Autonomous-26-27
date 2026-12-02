@@ -1,16 +1,18 @@
-import os
-import cv2
+"""Hand-label the true orientation of the bot in each image of a dataset."""
+
 import csv
-import math
-import numpy as np
 import logging
-import logging_config.logging_config 
+import math
+import os
+
+import cv2
+import numpy as np
 
 logger = logging.getLogger(__name__)
 
 # Settings
-DATA_SET_NAME = "bluey"   # Name of your dataset folder in "testing_data"
-MANUAL_CENTER = False         # Allows you to select the center of the bot by hand 
+DATA_SET_NAME = "bluey"  # Name of your dataset folder in "testing_data"
+MANUAL_CENTER = False  # Allows you to select the center of the bot by hand
 
 # --- Change this to your folder path ---
 ALL_TRAINING_DATA_PATH = "testing_data/"
@@ -22,16 +24,39 @@ CSV_OUTPUT = os.path.join(FOLDER_PATH, "angles_output.csv")
 # Valid image file extensions
 IMAGE_EXTENSIONS = (".png",)
 
+# Images smaller than this are upscaled to fit it, so they are easier to click on
+TARGET_WIDTH = 600
+TARGET_HEIGHT = 600
+
 # Global state for mouse callback
 state = {
     "angle": None,
-    "tail": None,       # First click: tail of the vector
+    "tail": None,  # First click: tail of the vector
     "base_image": None,
     "window_name": "Image Viewer",
 }
 
-def draw_overlay(img, tail=None, angle=None):
-    """Draw tail marker and angle line on a copy of the image."""
+
+def draw_overlay(
+    img: np.ndarray, tail: tuple[int, int] | None = None, angle: float | None = None
+) -> np.ndarray:
+    """Draw the tail marker, angle line, and key instructions on a copy of the image.
+
+    The angle line and angle text are only drawn if both ``tail`` and ``angle`` are given. The
+    instructions are always drawn in the bottom-left corner.
+
+    Args:
+        img: BGR image to draw on. It is not modified.
+        tail: (x, y) pixel the angle is measured from, marked with a green crosshair. This is the
+            clicked tail if ``MANUAL_CENTER`` is True, otherwise the image center. Defaults to
+            None, which draws no crosshair or angle line.
+        angle: Labeled angle in degrees, counterclockwise from the +x axis. Drawn as an orange
+            line from ``tail`` that is a third of the image's shorter side long. Defaults to None,
+            which draws no angle line.
+
+    Returns:
+        np.ndarray: A copy of ``img`` with the overlay drawn on it.
+    """
     overlay = img.copy()
 
     if tail is not None:
@@ -55,10 +80,26 @@ def draw_overlay(img, tail=None, angle=None):
 
             # Display angle text
             label = f"Angle: {angle:.1f} deg"
-            cv2.putText(overlay, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.8, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.putText(overlay, label, (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                        0.8, (0, 100, 255), 1, cv2.LINE_AA)
+            cv2.putText(
+                overlay,
+                label,
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (255, 255, 255),
+                2,
+                cv2.LINE_AA,
+            )
+            cv2.putText(
+                overlay,
+                label,
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (0, 100, 255),
+                1,
+                cv2.LINE_AA,
+            )
 
     # Instructions
     instructions = [
@@ -66,31 +107,49 @@ def draw_overlay(img, tail=None, angle=None):
         "Click 2: set the head" if MANUAL_CENTER else "Click: set angle",
         "ENTER: confirm & next",
         "S: skip image",
-        "Q: quit"
+        "Q: quit",
     ]
 
     for i, text in enumerate(instructions):
         y = overlay.shape[0] - 15 - i * 22
-        cv2.putText(overlay, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55, (0, 0, 0), 3, cv2.LINE_AA)
-        cv2.putText(overlay, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55, (220, 220, 220), 1, cv2.LINE_AA)
+        cv2.putText(
+            overlay, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 3, cv2.LINE_AA
+        )
+        cv2.putText(
+            overlay, text, (10, y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (220, 220, 220), 1, cv2.LINE_AA
+        )
 
     return overlay
 
-def mouse_callback(event, x, y, flags, param):
+
+def mouse_callback(event: int, x: int, y: int, flags: int, param: object) -> None:
+    """Handle a left click in the image window by setting the tail or the angle.
+
+    OpenCV calls this on every mouse event in the window; anything but a left click is ignored. If
+    ``MANUAL_CENTER`` is True, the first click on an image sets ``state["tail"]``. Every other
+    click sets ``state["angle"]`` to the angle from the tail (or the image center) to the click,
+    in [0, 360). The window is redrawn after each click, so clicking again replaces the angle.
+
+    Args:
+        event: OpenCV mouse event type, e.g. ``cv2.EVENT_LBUTTONDOWN``.
+        x: x coordinate of the mouse, in pixels.
+        y: y coordinate of the mouse, in pixels.
+        flags: OpenCV event flags. Unused, but required by the callback signature.
+        param: Extra data passed to ``cv2.setMouseCallback``. Unused, but required by the
+            callback signature.
+    """
     if event == cv2.EVENT_LBUTTONDOWN:
         if MANUAL_CENTER and state["tail"] is None:
-                # First click: set the tail point (< head ---------- tail )
-                state["tail"] = (x, y)
-                updated = draw_overlay(state["base_image"], state["tail"], None)
-                cv2.imshow(state["window_name"], updated)
+            # First click: set the tail point (< head ---------- tail )
+            state["tail"] = (x, y)
+            updated = draw_overlay(state["base_image"], state["tail"], None)
+            cv2.imshow(state["window_name"], updated)
         else:
             # Second click: set the head point and compute angle
             if MANUAL_CENTER:
                 tx, ty = state["tail"]
             else:
-                tx, ty = state["center"] 
+                tx, ty = state["center"]
 
             dx = x - tx
             dy = ty - y  # flip y for standard angle convention (up = positive)
@@ -105,13 +164,20 @@ def mouse_callback(event, x, y, flags, param):
             cv2.imshow(state["window_name"], updated)
 
 
-def main():
+def main() -> None:
+    """Show each image in the dataset folder, collect a labeled angle for it, and save the CSV.
+
+    Images are shown in filename order. Images smaller than 600x600 are upscaled to fit that size
+    so they are easier to click on; larger images are left as they are. Images that fail to load
+    are skipped. The CSV is written when every image is done, or right away if Q is pressed, so
+    labels made before quitting are kept. Images that are skipped, or confirmed with no angle
+    selected, are left out of the CSV.
+    """
     results = []
 
-    image_files = sorted([
-        f for f in os.listdir(FOLDER_PATH)
-        if f.lower().endswith(IMAGE_EXTENSIONS)
-    ])
+    image_files = sorted(
+        [f for f in os.listdir(FOLDER_PATH) if f.lower().endswith(IMAGE_EXTENSIONS)]
+    )
 
     if not image_files:
         logger.warning("No images found in folder.")
@@ -130,12 +196,12 @@ def main():
             continue
 
         # Upscale to fit target window size
-        TARGET_WIDTH = 600
-        TARGET_HEIGHT = 600
         h, w = image.shape[:2]
         scale = min(TARGET_WIDTH / w, TARGET_HEIGHT / h)
         if scale > 1.0:
-            image = cv2.resize(image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC)
+            image = cv2.resize(
+                image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_CUBIC
+            )
 
         # This is the center of the screen
         h, w = image.shape[:2]
@@ -151,7 +217,9 @@ def main():
         display = draw_overlay(image, None, None)
         cv2.imshow(state["window_name"], display)
 
-        logger.info(f"Showing: {filename}  |  Click to select angle, ENTER to confirm, S to skip, Q to quit.")
+        logger.info(
+            f"Showing: {filename}  |  Click to select angle, ENTER to confirm, S to skip, Q to quit."
+        )
 
         while True:
             key = cv2.waitKey(50) & 0xFF
@@ -164,11 +232,11 @@ def main():
                     logger.info("  -> No angle selected; skipping.")
                 break
 
-            elif key == ord('s'):  # Skip
+            elif key == ord("s"):  # Skip
                 logger.info("  -> Skipped.")
                 break
 
-            elif key == ord('q'):  # Quit
+            elif key == ord("q"):  # Quit
                 logger.info("Quitting early.")
                 cv2.destroyAllWindows()
                 _write_csv(results)
@@ -178,7 +246,13 @@ def main():
     _write_csv(results)
 
 
-def _write_csv(results):
+def _write_csv(results: list[dict[str, str | float]]) -> None:
+    """Write the labeled angles to ``CSV_OUTPUT``, overwriting any file already there.
+
+    Args:
+        results: One dict per labeled image, with keys ``"filename"`` (image file name) and
+            ``"angle"`` (labeled angle in degrees, rounded to 2 decimals).
+    """
     with open(CSV_OUTPUT, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=["filename", "angle"])
         writer.writeheader()
