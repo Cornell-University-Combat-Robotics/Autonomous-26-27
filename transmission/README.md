@@ -8,12 +8,11 @@ pyserial: `python -m pip install pyserial`
 
 ## Hardware Setup
 1. Set FlySky controller in [trainer mode](https://clover.coex.tech/en/trainer_mode.html)
-    * Use the controller with the “Kenny” sticker
     * If you get a warning that states: “Place all switches in their up position…”
         * Put all the top switches up and the left joystick in the center bottom 
     * The the top right switch is used “for taking the control” (put it in the down position)
 
-2. Connect wires, cables as shown in the circuit diagram
+2. Connect wires, cables as shown in the circuit diagram (`PIN 10` based on `sigPin` in [receive_serial_and_send_PPM](./receive_serial_and_send_PPM/receive_serial_and_send_PPM.ino))
 
     <img src="readme_assest/circuit_diagram.png" alt="Circuit Diagram" width="500">
 
@@ -48,7 +47,8 @@ Note: you may be able to skip the following instructions if you have already set
     * clean serial object with `cleanup` method
 
 ### Example code
-```from motors import Motor
+```python
+from motors import Motor
 from serial_conn import OurSerial
 import time
 import serial
@@ -66,6 +66,36 @@ time.sleep(2)
 
 left_motor.stop()
 right_motor.stop()
+
+ser.cleanup()
+```
+
+
+### Example code (as used in `main.py`)
+```python
+from transmission.motors import Motor
+from transmission.serial_conn import OurSerial
+import time
+
+ser = OurSerial(baudrate=115200)
+
+motor_group = Motor(ser=ser, channel=speed_motor_channel, channel2=turn_motor_channel)
+
+motor_group.move(speed*is_flipped, turn * -1)
+
+time.sleep(2)
+
+try:
+    if 'motor_group' in locals():
+        motor_group.stop()
+    if 'weapon_motor_group' in locals():
+        weapon_motor_group.stop()
+    if 'ser' in locals():
+        ser.cleanup()
+except Exception as motor_exception:
+    logger.warning(f"Motor cleanup failed: {motor_exception}")
+
+
 
 ser.cleanup()
 ```
