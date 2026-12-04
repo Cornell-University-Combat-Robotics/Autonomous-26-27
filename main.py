@@ -49,7 +49,7 @@ MODE = "video"
 # Core behavior
 
 SEGMENT = True  # Set to True to use segmentation model instead of detection model
-WARP_AND_COLOR_PICKING = True
+WARP_AND_COLOR_PICKING = False
 DISPLAY_SCALE = 0.5  # 1.0 for full-size display, 0.5 for easier 1080p selection
 CAN_RECOVER = True
 BLACKOUT = True and not SEGMENT # Segmentation models "blackout" by default, so always keep false with segmentation.
@@ -60,7 +60,7 @@ USE_TRACKING = True       # Use tracking-based predictor instead of running dete
 DETECTION_CONFIDENCE = 0.25  # Ultralytics default is 0.25; Try lower values
 
 # Logging / debug outputs
-SHEET_RUNTIME = True
+SHEET_RUNTIME = False
 rs = RuntimeSheet(use=SHEET_RUNTIME)
 
 # Display toggles
@@ -436,15 +436,13 @@ def main():
                         move_dictionary = algorithm.ram_ram(
                             detected_bots_with_data, CAN_RECOVER, fps=FRAME_RATE, key=key)
 
+                        # Just for display
                         heading = algorithm.huey_enemy_heading()/180
                         radius = algorithm.huey_enemy_radius()/990
                         hit_loss = heading * radius
-                        thresholds = {
-                            "rad": 0.15,
-                            "head": 0.30,
-                            "loss": 0.05
-                        }
-                        hit_incoming = algorithm.hit_pred(thresholds)
+
+                        hit_incoming = algorithm.huey_smooth_hit_pred
+                        hit_color = (0, 255, 0) if hit_incoming else (0, 0, 255)
 
                         logger.debug(f"Heading 🫪 {heading}")
                         logger.debug(f"Radius ⚾️ {radius}")
@@ -457,7 +455,7 @@ def main():
                         # cv2.putText(warped_frame, f"Loss: {hit_loss}", (550, 300),
                         #                                                                     cv2.FONT_HERSHEY_SIMPLEX, 0.69, (244, 255, 255), 2)
                         # cv2.putText(warped_frame, f"Hit?: {hit_incoming}", (550, 400),
-                        #                                                                                             cv2.FONT_HERSHEY_SIMPLEX, 0.69, (244, 255, 255), 2)
+                        #                                                                                             cv2.FONT_HERSHEY_SIMPLEX, 0.69, hit_color, 2)
 
                     # 14. Transmitting the motor values to Huey's if we're using a live video
                     with rs.log_timing("Transmission"):
@@ -466,7 +464,14 @@ def main():
                             turn = move_dictionary["turn"]
                             motor_group.move(speed*is_flipped, turn * -1)
                             if WEAPON_ON:
-                                weapon_speed_val = 0.75 if weapon_high_speed else 0.15
+                                
+                                if hit_incoming:
+                                    weapon_speed_val = 0.75
+                                else:
+                                    weapon_speed_val = 0.25
+
+                                if not weapon_high_speed:
+                                    weapon_speed_val = 0.15
                                 weapon_motor_group.move(weapon_speed_val if weapon_on_this_frame else 0)
 
                     # Prepare Main Display Image

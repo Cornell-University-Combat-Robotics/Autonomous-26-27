@@ -45,6 +45,7 @@ class Ram:
     """
 
     # ----------------------------- CONSTANTS -----------------------------
+    HIT_PRED_BUFFER = 10 # how many previous Huey hit preds we are recording 
     HISTORY_BUFFER = 20  # how many previous Huey or enemy position we are recording
     DANGER_ZONE = 55  # TODO: for smarter algo
     MAX_SPEED = 1  # magnitude between 0 and 1
@@ -68,6 +69,12 @@ class Ram:
         FORWARD_SPEED * 0.8,
     )
     RECOVERY_TURN_VALUES = (BACK_UP_TURN, LEFT_TURN, RIGHT_TURN, FORWARD_TURN)
+    HIT_THRESHOLDS = {
+                        "rad": 0.15,
+                        "head": 0.30,
+                        "loss": 0.05
+                    }
+    HIT_PRED_MIN = 3
     USE_PID = True
     is_recovering = False
     is_backing = False
@@ -75,6 +82,7 @@ class Ram:
     recovery_step = 0
     against_wall = ""
     moving_forward = -1
+    
 
     def __init__(
         self,
@@ -151,6 +159,16 @@ class Ram:
         self.enemy_previous_positions = []
         self.enemy_previous_positions.append(self.enemy_position)
 
+        # hit prediction bookkeeping
+        self.huey_prev_hit_preds = [] # booleans for hit pred results
+        self.huey_hit_pred = False
+        self.huey_smooth_hit_pred = False
+
+        self.huey_radius = None
+        self.huey_heading = None
+        self.huey_prev_radius = None
+        self.huey_prev_heading = None
+
         # old time
         self.old_time = time.time()
         # delta time
@@ -194,6 +212,7 @@ class Ram:
         self.recover_turn = 0.5
         self.is_recovering = is_recovering
         self.is_backing = False
+        self.is_responsive = True
 
     # ----------------------------- HELPER METHODS -----------------------------
 
@@ -220,7 +239,13 @@ class Ram:
         Returns:
             Float of straight line distance between bot and enemy
         """
-        return np.linalg.norm(self.enemy_position - self.huey_position)
+        self.huey_radius = np.linalg.norm(self.enemy_position - self.huey_position)
+        return self.huey_radius
+
+    def delta_radius(self):
+        if self.huey_radius is None or self.huey_prev_radius is None:
+            return 1 # since we multiply by None
+        return self.huey_radius - self.huey_prev_radius
 
     def huey_enemy_heading(self):
         """Returns the difference in angle between the direction bot is facing and the line from bot to the enemy.
@@ -240,9 +265,21 @@ class Ram:
         dot_prod = np.dot(radius_norm, orie_norm)  # [-1,1]
 
         # return dot_product
-        return np.rad2deg(np.arccos(dot_prod))  # [0,180] deg
+        self.huey_heading = np.rad2deg(np.arccos(dot_prod))  # [0,180] deg
+        return self.huey_heading 
+
+    def delta_heading(self):
+        if self.huey_heading is None or self.huey_prev_heading is None:
+            return 1 # since we multiply by None
+        return self.huey_heading - self.huey_prev_heading
 
     def hit_pred(self, thresholds: dict[str:float]) -> bool:
+        # Skip first frame
+        if self.huey_heading is not None:
+            self.huey_prev_heading = self.huey_heading
+        if self.huey_radius is not None:
+            self.huey_prev_radius = self.huey_radius
+            
         """Returns if a hit is expected in the near future.
 
         Args:
@@ -253,13 +290,33 @@ class Ram:
         """
         rad_score = self.huey_enemy_radius() / 990  # Distance normalized (0 to 1)
         heading_score = self.huey_enemy_heading() / 180  # Heading normalized (0 to 1)
-        hit_loss_score = rad_score * heading_score
+        
 
-        return (
+        # Additional Potential Features
+        delta_rad_score = abs(self.delta_radius())/990
+        delta_heading_score = abs(self.delta_heading())/180
+
+        hit_loss_score = rad_score * heading_score * delta_rad_score * delta_heading_score
+
+        self.huey_hit_pred = (
             (rad_score < thresholds["rad"])
             and (heading_score < thresholds["head"])
             and (hit_loss_score < thresholds["loss"])
+            and not self.is_recovering # Probably not important
+            and not self.is_backing # Probably not important
+            and self.is_responsive # Importat (checks if we have 0 movement meaning we're off screen)
         )
+        logger.debug("RESPONSESIVE::::::: " + str(self.is_responsive))
+
+
+        # Wholistic
+        # self.huey_smooth_hit_pred = np.all(self.huey_prev_hit_preds)
+
+        # Extended window, HIT_PRED_MIN Trues
+        self.huey_smooth_hit_pred = np.sum(self.huey_prev_hit_preds) >= self.HIT_PRED_MIN
+
+        return self.huey_smooth_hit_pred
+        
 
     def recovery_sequence(self) -> None:
         """Hard coded function to move Huey backwards, forward, left, then right for a ranodmly generated amount of time."""
@@ -287,10 +344,15 @@ class Ram:
 
         counter_pos = 0
         x_curr, y_curr = self.huey_position
+        x_prev, y_prev = self.huey_previous_positions[-2]
+
+        self.is_responsive = not (x_curr == x_prev and y_curr == y_prev)
 
         for prev_pos in self.huey_previous_positions:
             if math.sqrt((x_curr - prev_pos[0]) ** 2 + (y_curr - prev_pos[1]) ** 2) < Ram.TOLERANCE:
                 counter_pos += 1
+
+        
 
         # for prev_orientation in self.huey_previous_orientations:
         #     # TODO: optional to consider orientation
@@ -489,7 +551,13 @@ class Ram:
             self.huey_previous_positions.append(self.huey_position)
             self.huey_previous_orientations.append(self.huey_orientation)
 
-            # logger.debug(f'🥶🥶🥶 Huey Pos Count: {self.huey_pos_count}')
+        # Update hit_pred backlog
+        self.huey_prev_hit_preds.append(self.huey_hit_pred)
+
+        # Update current Huey hit prediction
+        self.hit_pred(self.HIT_THRESHOLDS)
+
+        # logger.debug(f'🥶🥶🥶 Huey Pos Count: {self.huey_pos_count}')
         self.huey_pos_count += 1
 
         # Save Huey's last 10 positions
@@ -510,6 +578,11 @@ class Ram:
             self.enemy_previous_positions = self.enemy_previous_positions[
                 int(len(self.enemy_previous_positions) - self.HISTORY_BUFFER) :
             ]
+
+        if len(self.huey_prev_hit_preds) > self.HIT_PRED_BUFFER:
+            self.huey_prev_hit_preds = self.huey_prev_hit_preds[int(
+                len(self.huey_prev_hit_preds)-self.HIT_PRED_BUFFER):]
+            logger.info(f"huey_prev_hit: {self.huey_prev_hit_preds}")
 
         if bots and bots["huey"] and len(bots["huey"]) > 0:
             self.huey_position = np.array(bots["huey"].get("center"))
