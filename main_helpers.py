@@ -7,7 +7,7 @@ import torch
 import openvino as ov
 
 from algorithm.ram import Ram
-from machine.predict import YoloModel
+from machine.predict import CoreMLSegModel, YoloModel
 from transmission.motors import Motor
 from transmission.serial_conn import OurSerial
 from warp_main import get_homography_mat, warp
@@ -104,6 +104,16 @@ def get_predictor(MODEL_NAME, OD_IMG_SIZE, SEGMENT=False):
         logger.info(f"Using {MODEL_NAME} on CUDA for object detection.")
         predictor = YoloModel(MODEL_NAME, "TensorRT",
                             OD_IMG_SIZE, device="cuda", SEGMENT=SEGMENT)
+
+    elif torch.backends.mps.is_available() and SEGMENT:
+        # Direct Core ML path: skips Ultralytics' predict pipeline (~10 ms/frame faster on an M2).
+        # Falls back to Ultralytics for segmentation exports that are not end-to-end.
+        try:
+            predictor = CoreMLSegModel(MODEL_NAME, OD_IMG_SIZE)
+            logger.info(f"Using {MODEL_NAME} with direct CoreML for segmentation.")
+        except ValueError as e:
+            logger.warning(f"Direct CoreML unavailable ({e}); using Ultralytics CoreML.")
+            predictor = YoloModel(MODEL_NAME, "CoreML", OD_IMG_SIZE, SEGMENT=SEGMENT)
 
     elif torch.backends.mps.is_available():
         logger.info(f"Using {MODEL_NAME} with CoreML for object detection.")

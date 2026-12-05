@@ -1,9 +1,15 @@
+import ast
 import os
 import time
+from dataclasses import dataclass
 import cv2
 import math
 from dotenv import load_dotenv
+from PIL import Image
 from ultralytics import YOLO
+from ultralytics.trackers.byte_tracker import BYTETracker
+from ultralytics.utils import YAML, IterableSimpleNamespace
+from ultralytics.utils.checks import check_yaml
 import numpy as np
 import logging
 import logging_config.logging_config 
@@ -181,6 +187,253 @@ class YoloModel():
                                   (int(x_max), int(y_max)), color, 2)
 
         return img
+
+
+@dataclass(slots=True)
+class _TrackerInput:
+    """Detections in the Results-like form BYTETracker reads: numpy arrays that index together."""
+
+    xyxy: np.ndarray  # (N, 4) boxes in original-image pixels
+    conf: np.ndarray  # (N,) detection confidence
+    cls: np.ndarray  # (N,) class index
+
+    @property
+    def xywh(self) -> np.ndarray:
+        """Boxes as (center x, center y, width, height)."""
+        return np.concatenate(
+            [(self.xyxy[:, :2] + self.xyxy[:, 2:]) / 2, self.xyxy[:, 2:] - self.xyxy[:, :2]], axis=1
+        )
+
+    def __len__(self) -> int:
+        return len(self.conf)
+
+    def __getitem__(self, idx: np.ndarray) -> "_TrackerInput":
+        return _TrackerInput(self.xyxy[idx], self.conf[idx], self.cls[idx])
+
+
+class CoreMLSegModel(YoloModel):
+    """End-to-end YOLO segmentation model (e.g. NanoSegAaron) run straight through Core ML.
+
+    Drop-in replacement for ``YoloModel(..., "CoreML", ..., SEGMENT=True)``: same ``predict`` and
+    ``show_predictions`` methods and the same output dict. It skips Ultralytics' predict pipeline,
+    which on an M2 spends ~8 ms per frame turning its float tensor back into a PIL image before
+    the ~4 ms Core ML call. Here the frame goes straight from BGR uint8 to the model's image
+    input, and masks are only evaluated inside each kept box.
+
+    It mirrors Ultralytics' behavior step by step: letterbox (pad 114, centered), keep detections
+    with conf > threshold (the model is end-to-end, so there is no NMS), drop detections whose
+    mask is empty, threshold mask logits at 0, crop each mask to its detection box, and with
+    ``track=True`` run Ultralytics' own BYTETracker (``bytetrack.yaml``) and report the tracker's
+    smoothed boxes, exactly like ``model.track(persist=True)``.
+    """
+
+    def __init__(self, model_name: str, image_size: int) -> None:
+        # Core ML only runs on macOS, so import it here rather than for every user of this module.
+        import coremltools as ct
+
+        path = f"./machine/models/{model_name}/{image_size}/{model_name}.mlpackage"
+        # CPU_AND_NE runs on the Neural Engine and is what Ultralytics' CoreML backend uses.
+        self.model = ct.models.MLModel(path, compute_units=ct.ComputeUnit.CPU_AND_NE)
+        spec = self.model.get_spec()
+        meta = spec.description.metadata.userDefined
+        if meta.get("task") != "segment" or meta.get("end2end") != "True":
+            raise ValueError(f"{path} is not an end-to-end segmentation export")
+        self._input_name = spec.description.input[0].name
+        self._names = {int(k): str(v) for k, v in ast.literal_eval(meta["names"]).items()}
+        self._tracker: BYTETracker | None = None
+        self.segment = True
+        self.device = None
+        self.img_size = image_size
+
+    def predict(
+        self,
+        img: np.ndarray,
+        confidence_threshold: float = 0.10,
+        show: bool = False,
+        track: bool = False,
+        rs: object = None,
+    ) -> dict[str, list[dict]]:
+        """Detects and segments robots and housebots in one BGR frame.
+
+        Args:
+            img: BGR uint8 frame (the warped arena).
+            confidence_threshold: Keep detections scoring above this.
+            show: Unused; kept so this matches YoloModel.predict.
+            track: If True, assign ByteTrack ids and use the tracker's boxes.
+            rs: Unused; kept so this matches YoloModel.predict.
+
+        Returns:
+            {"bots": [...], "housebot": [...]}. Each entry has "bbox" [[x1, y1], [x2, y2]],
+            "center" [cx, cy], "img" (the box crop with pixels outside the mask set to black),
+            "segment_points" (int32 (N, 2) mask outline) and, when tracking, "track_id".
+        """
+        h, w = img.shape[:2]
+        boxed, gain, pad_x, pad_y = self._letterbox(img)
+        outputs = self.model.predict(
+            {self._input_name: Image.fromarray(cv2.cvtColor(boxed, cv2.COLOR_BGR2RGB))}
+        )
+        dets = next(v for v in outputs.values() if v.ndim == 3)[0]  # (300, 6 + nm)
+        protos = next(v for v in outputs.values() if v.ndim == 4)[0]  # (nm, 160, 160)
+        dets = dets[dets[:, 4] > confidence_threshold]
+
+        # Boxes from letterboxed-input pixels to original-image pixels, clipped to the image.
+        det_xyxy = dets[:, :4].astype(np.float32)
+        det_xyxy[:, [0, 2]] = ((det_xyxy[:, [0, 2]] - pad_x) / gain).clip(0, w)
+        det_xyxy[:, [1, 3]] = ((det_xyxy[:, [1, 3]] - pad_y) / gain).clip(0, h)
+        n_coeffs, proto_h, proto_w = protos.shape
+        logits = (dets[:, 6:] @ protos.reshape(n_coeffs, -1)).reshape(-1, proto_h, proto_w)
+        stride = self.img_size / proto_w
+
+        # Each detection's mask over its own box; drop detections whose mask is empty.
+        det_regions = [self._pixel_region(box) for box in det_xyxy]
+        det_masks = [
+            self._mask_in_region(lg, region, box, gain, pad_x, pad_y, stride)
+            for lg, region, box in zip(logits, det_regions, det_xyxy, strict=True)
+        ]
+        keep = np.array([m.any() for m in det_masks], dtype=bool)
+        det_xyxy, dets, logits = det_xyxy[keep], dets[keep], logits[keep]
+        det_regions = [r for r, k in zip(det_regions, keep, strict=True) if k]
+        det_masks = [m for m, k in zip(det_masks, keep, strict=True) if k]
+
+        # Rows to report: (box, detection index, track id). Like Ultralytics, when the tracker
+        # returns nothing the raw detections are reported without ids.
+        rows = [(det_xyxy[i], i, None) for i in range(len(dets))]
+        if track:
+            if self._tracker is None:
+                self._tracker = BYTETracker(
+                    IterableSimpleNamespace(**YAML.load(check_yaml("bytetrack.yaml")))
+                )
+            tracks = self._tracker.update(_TrackerInput(det_xyxy, dets[:, 4], dets[:, 5]), img)
+            if len(tracks) > 0:
+                boxes = tracks[:, :4].copy()
+                boxes[:, [0, 2]] = boxes[:, [0, 2]].clip(0, w)
+                boxes[:, [1, 3]] = boxes[:, [1, 3]].clip(0, h)
+                rows = [(box, int(t[-1]), t[4]) for box, t in zip(boxes, tracks, strict=True)]
+
+        robots = []
+        housebots = []
+        for box, i, track_id in rows:
+            x1_c, y1_c, x2_c, y2_c = box
+            region = (int(x1_c), int(y1_c), int(x2_c), int(y2_c))
+            cropped_img = img[region[1] : region[3], region[0] : region[2]]
+            mask_crop = self._mask_in_region(
+                logits[i], region, det_xyxy[i], gain, pad_x, pad_y, stride
+            )
+            cropped_img = cv2.bitwise_and(cropped_img, cropped_img, mask=mask_crop)
+
+            data = {
+                "bbox": [[x1_c, y1_c], [x2_c, y2_c]],
+                "center": [(x1_c + x2_c) / 2, (y1_c + y2_c) / 2],
+                "img": cropped_img,
+                "segment_points": self._largest_outline(det_masks[i], det_regions[i]),
+            }
+            if track:
+                data["track_id"] = track_id
+
+            class_name = self._names.get(int(dets[i, 5]), "").lower()
+            if class_name.replace("_", "").replace(" ", "") == "housebot":
+                housebots.append(data)
+            else:
+                robots.append(data)
+
+        return {"bots": robots, "housebot": housebots}
+
+    def _letterbox(self, img: np.ndarray) -> tuple[np.ndarray, float, int, int]:
+        """Resizes and pads a frame to the model's square input, the way Ultralytics' LetterBox does.
+
+        Args:
+            img: BGR frame.
+
+        Returns:
+            The letterboxed frame, the resize gain, and the left and top padding in pixels.
+        """
+        h, w = img.shape[:2]
+        size = self.img_size
+        gain = min(size / h, size / w)
+        new_w, new_h = round(w * gain), round(h * gain)
+        dw, dh = (size - new_w) / 2, (size - new_h) / 2
+        top, bottom = round(dh - 0.1), round(dh + 0.1)
+        left, right = round(dw - 0.1), round(dw + 0.1)
+        if (w, h) != (new_w, new_h):
+            img = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR)
+        if top or bottom or left or right:
+            img = cv2.copyMakeBorder(
+                img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=(114, 114, 114)
+            )
+        return img, gain, left, top
+
+    @staticmethod
+    def _pixel_region(box: np.ndarray) -> tuple[int, int, int, int]:
+        """Returns the whole-pixel region (x1, y1, x2, y2) that covers a float box."""
+        x1, y1, x2, y2 = box
+        return int(x1), int(y1), int(np.ceil(x2)), int(np.ceil(y2))
+
+    @staticmethod
+    def _mask_in_region(
+        logit: np.ndarray,
+        region: tuple[int, int, int, int],
+        det_box: np.ndarray,
+        gain: float,
+        pad_x: int,
+        pad_y: int,
+        stride: float,
+    ) -> np.ndarray:
+        """Evaluates one detection's mask on the original-image pixels of a region.
+
+        Samples the low-resolution mask logits bilinearly at each pixel's center (one warpAffine
+        instead of upsampling the whole frame), thresholds at 0 (sigmoid 0.5), and zeroes pixels
+        outside the detection's own box.
+
+        Args:
+            logit: (proto_h, proto_w) mask logits for this detection.
+            region: Whole-pixel region (x1, y1, x2, y2) of the original image to evaluate.
+            det_box: The detection's box (x1, y1, x2, y2) in original-image pixels.
+            gain: Letterbox resize gain (input pixels per original pixel).
+            pad_x: Letterbox left padding in input pixels.
+            pad_y: Letterbox top padding in input pixels.
+            stride: Input pixels per prototype pixel (4 for 640 / 160).
+
+        Returns:
+            uint8 mask of shape (y2 - y1, x2 - x1): 1 inside the object, 0 elsewhere.
+        """
+        x1, y1, x2, y2 = region
+        if x2 <= x1 or y2 <= y1:
+            return np.zeros((max(y2 - y1, 0), max(x2 - x1, 0)), dtype=np.uint8)
+        # Output pixel (j, i) is original pixel (x1 + j, y1 + i); map its center to proto pixels.
+        scale = gain / stride
+        to_proto = np.array(
+            [
+                [scale, 0, ((x1 + 0.5) * gain + pad_x) / stride - 0.5],
+                [0, scale, ((y1 + 0.5) * gain + pad_y) / stride - 0.5],
+            ],
+            dtype=np.float32,
+        )
+        sampled = cv2.warpAffine(
+            logit.astype(np.float32),
+            to_proto,
+            (x2 - x1, y2 - y1),
+            flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+        xs = np.arange(x1, x2) + 0.5
+        ys = np.arange(y1, y2) + 0.5
+        in_box = ((ys >= det_box[1]) & (ys < det_box[3]))[:, None] & (
+            (xs >= det_box[0]) & (xs < det_box[2])
+        )[None, :]
+        return ((sampled > 0) & in_box).astype(np.uint8)
+
+    @staticmethod
+    def _largest_outline(mask: np.ndarray, region: tuple[int, int, int, int]) -> np.ndarray:
+        """Returns the outline with the most points as int32 (N, 2) original-image pixels.
+
+        This matches Ultralytics' ``masks.xy`` ("largest" strategy), traced at full resolution.
+        """
+        contours = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)[0]
+        if not contours:
+            return np.zeros((0, 2), dtype=np.int32)
+        outline = max(contours, key=len).reshape(-1, 2)
+        return (outline + np.array(region[:2])).astype(np.int32)
+
 
 # Main code block
 if __name__ == "__main__":
